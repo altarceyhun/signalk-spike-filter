@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Spike Filter</title>
+  <rect width="128" height="128" rx="26" fill="#257de0"/>
+  <!-- a steady line with one spike, the spike crossed out -->
+  <polyline points="16,84 38,80 52,86 64,28 76,84 92,80 112,82" fill="none" stroke="#fff" stroke-opacity="0.45" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="16,84 38,80 52,86 76,84 92,80 112,82" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M54 24L74 44M74 24L54 44" stroke="#fff" stroke-width="7" stroke-linecap="round"/>
+</svg>

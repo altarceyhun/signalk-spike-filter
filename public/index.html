@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Spike Filter</title>
+    <link rel="icon" href="icon.svg" />
+    <link rel="stylesheet" href="vendor/uPlot.min.css" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <h1>Spike Filter</h1>
+      <span id="status" class="muted"></span>
+      <label class="bypass" title="Let every value pass unfiltered. Counting continues as monitor-only.">
+        <input type="checkbox" id="bypass" />
+        <span>Bypass all filtering</span>
+      </label>
+    </header>
+    <div id="bypass-banner" class="banner" hidden>
+      Bypass is ON: nothing is filtered. Values that would be rejected are only counted.
+    </div>
+    <div id="auth" class="banner" hidden>
+      This page needs an admin login. <a href="/admin/#/login" target="_blank" rel="noopener">Log in to Signal K</a>, then reload.
+    </div>
+
+    <main>
+      <aside class="panel rules">
+        <div class="panel-head">
+          <h2>Rules</h2>
+          <div class="actions">
+            <button id="add-rule" class="primary">+ Add rule</button>
+            <div class="menu">
+              <button id="tpl-btn" aria-haspopup="true" aria-expanded="false">+ From template</button>
+              <div id="tpl-menu" class="menu-list" hidden></div>
+            </div>
+          </div>
+        </div>
+        <ul id="rule-list" class="rule-list"></ul>
+        <div class="panel-foot">
+          <a id="export" class="button" href="/plugins/signalk-spike-filter/api/export" download>Export</a>
+          <label class="button">Import<input type="file" id="import" accept="application/json,.json" hidden /></label>
+          <button id="reset-stats" title="Set all counters to zero">Reset counters</button>
+        </div>
+      </aside>
+
+      <section class="panel editor" id="editor">
+        <div id="empty" class="empty">
+          <p>Select a rule on the left, or add one.</p>
+          <p class="muted">
+            A rule checks every new value of a path. Values outside the limits are always rejected. Inside the check range, a
+            value that changes faster than the max rate, or lies too far from the median of the last 5 accepted values, is
+            rejected until it repeats. A rule is <b>Off</b>, <b>Monitor</b> (count and mark only) or <b>Filter</b> (remove
+            rejected values). New rules start in Monitor.
+          </p>
+        </div>
+
+        <form id="form" hidden autocomplete="off">
+          <div class="panel-head">
+            <h2><span id="form-title">Rule</span> <span id="unsaved-badge" class="badge unsaved" hidden>unsaved</span></h2>
+            <div class="seg state-seg" role="radiogroup" aria-label="Rule state">
+              <label title="The rule does nothing."><input type="radio" name="state" value="off" /><span>Off</span></label>
+              <label title="Count and mark values that would be rejected, change nothing."><input type="radio" name="state" value="monitor" /><span>Monitor</span></label>
+              <label title="Remove rejected values."><input type="radio" name="state" value="filter" /><span>Filter</span></label>
+            </div>
+          </div>
+          <p id="state-help" class="muted small state-help"></p>
+
+          <fieldset class="path">
+            <legend>Path</legend>
+            <div class="row">
+              <label class="grow path-field">
+                <span>Path</span>
+                <input name="path" required placeholder="Start typing: depth, wind, attitude.roll, or a pattern with *" spellcheck="false" autocomplete="off"
+                  role="combobox" aria-autocomplete="list" aria-controls="suggest-list" aria-expanded="false" />
+                <div id="suggest-list" class="suggest-list" role="listbox" hidden></div>
+                <small>An exact path, a pattern with * (matches anything, dots included), or an object key such as navigation.attitude.roll.</small>
+              </label>
+            </div>
+            <div class="row">
+              <label class="grow">
+                <span>Source</span>
+                <select name="source"></select>
+                <small>Every source, or only one of the sources that send this path.</small>
+              </label>
+              <label>
+                <span>Unit</span>
+                <select name="unit"></select>
+                <small id="unit-help">All numbers below are in this unit.</small>
+              </label>
+            </div>
+            <div id="dup-warn" class="note error" hidden></div>
+            <div id="conflicts" class="note warn" hidden></div>
+          </fieldset>
+
+          <fieldset class="chart-box">
+            <legend>Chart</legend>
+            <div class="chart-bar">
+              <label class="inline">Show
+                <select id="chart-path"></select>
+              </label>
+              <label class="inline">Source
+                <select id="chart-source"></select>
+              </label>
+              <span class="spacer"></span>
+              <div class="timebar">
+                <button type="button" id="t-undo" title="Back to the previous time range" aria-label="Back to the previous time range" disabled><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M6 3 2.5 6.5 6 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 6.5h6.5a4 4 0 0 1 0 8H7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+                <button type="button" id="t-back" title="Move back (half the range)" aria-label="Move back">‹</button>
+                <div class="menu">
+                  <button type="button" id="t-picker" aria-haspopup="true" aria-expanded="false"><span id="t-label">Last 5 minutes</span> ▾</button>
+                  <div id="t-menu" class="menu-list t-menu" hidden></div>
+                </div>
+                <button type="button" id="t-fwd" title="Move forward (half the range)" aria-label="Move forward">›</button>
+                <button type="button" id="t-refresh" title="Reload" aria-label="Reload">↻</button>
+                <span id="t-live" class="live-badge" hidden>● Live</span>
+              </div>
+            </div>
+            <div class="chart-bar range-row">
+              <label class="inline">From
+                <span class="t-field"><input id="t-from" spellcheck="false" placeholder="now-5m" /><button type="button" class="t-cal-btn" data-for="from" title="Pick the start on a calendar" aria-label="Pick the start on a calendar" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="12" rx="2" fill="none" stroke="currentColor"/><path d="M1.5 6h13M5 1v3M11 1v3" stroke="currentColor"/></svg></button></span>
+              </label>
+              <label class="inline">To
+                <span class="t-field"><input id="t-to" spellcheck="false" placeholder="now" /><button type="button" class="t-cal-btn" data-for="to" title="Pick the end on a calendar" aria-label="Pick the end on a calendar" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="12" rx="2" fill="none" stroke="currentColor"/><path d="M1.5 6h13M5 1v3M11 1v3" stroke="currentColor"/></svg></button></span>
+              </label>
+              <button type="button" id="t-apply" class="primary">Apply time range</button>
+              <span class="muted small">"now-5m", "now-7d", "now/d" or "2026-12-12 09:30:00". A range ending at "now" streams live.</span>
+            </div>
+            <div id="cal" class="cal" role="dialog" aria-label="Pick a date and time" hidden>
+              <div class="cal-head">
+                <button type="button" id="cal-prev" aria-label="Previous month">‹</button>
+                <b id="cal-title"></b>
+                <button type="button" id="cal-next" aria-label="Next month">›</button>
+              </div>
+              <div id="cal-grid" class="cal-grid"></div>
+              <div class="cal-times">
+                <span class="inline"><span id="cal-which">From</span> <input type="time" id="cal-time" step="1" aria-label="Time" /></span>
+              </div>
+              <div class="cal-actions">
+                <button type="button" id="cal-cancel">Cancel</button>
+                <button type="button" id="cal-apply" class="primary">Apply</button>
+              </div>
+            </div>
+            <div class="chart-bar secondary">
+              <span id="summary" class="chip"></span>
+              <span class="spacer"></span>
+              <button type="button" id="raw-hold" title="Hold to see the data without the filter; release to see it filtered again" aria-pressed="false">Hold: show unfiltered</button>
+              <label class="inline"><input type="checkbox" id="fit" checked /> Fit to accepted values</label>
+              <label class="inline"><input type="checkbox" id="table-toggle" /> Table</label>
+            </div>
+            <div class="legend" aria-hidden="true">
+              <span><i class="lg-line"></i>accepted</span>
+              <span><i class="lg-x">✕</i>limit</span>
+              <span><i class="lg-tri">▲</i>max rate</span>
+              <span><i class="lg-dot">●</i>median</span>
+              <span><i class="lg-hollow">○</i>would be rejected (monitor)</span>
+              <span><i class="lg-dia">◆</i>accepted after confirmation</span>
+              <span><i class="lg-ring">◯</i>saved rule decides differently</span>
+              <span><i class="lg-band"></i>check range</span>
+              <span><i class="lg-env"></i>median ± max deviation</span>
+            </div>
+            <div class="chart-wrap">
+              <div id="chart"></div>
+              <div id="tip" class="tip" hidden></div>
+              <div id="chart-msg" class="chart-msg"></div>
+            </div>
+            <div id="progress" class="progress" hidden><div></div></div>
+            <p id="hist-warn" class="note warn" hidden></p>
+            <div id="table-wrap" class="table-wrap" hidden></div>
+            <p class="muted small">
+              Drag on the chart to select a time range. Earlier data comes from the Signal K history
+              API: it has no source information, holds only what was recorded, and is already cleaned for periods when a rule
+              was filtering. New values stream in live, raw and per source.
+            </p>
+          </fieldset>
+
+          <div class="checks-row">
+          <fieldset class="checks">
+            <legend>Checks</legend>
+            <div class="grid">
+              <label><span>Min</span><input name="min" type="number" step="any" /><small>Lower values are always rejected.</small></label>
+              <label><span>Max</span><input name="max" type="number" step="any" /><small>Higher values are always rejected.</small></label>
+              <div class="wide bands-box">
+                <span class="lbl">Check ranges</span>
+                <div id="bands" class="bands"></div>
+                <button type="button" id="band-add">+ Add range</button>
+                <small>Rate and median checks only apply to new values inside one of these ranges, for example 0–10 and 50–(empty). An empty bound is open-ended. No ranges = check every value. Min and max always apply.</small>
+              </div>
+              <label><span>Max rate (per s)</span><input name="maxRate" type="number" step="any" min="0" /><small>Largest believable change per second versus the last accepted value.</small></label>
+              <label><span>Max deviation from median</span><input name="maxMedianDev" type="number" step="any" min="0" /><small>Largest distance from the median of the last 5 accepted values.</small></label>
+              <label><span>Confirm after</span><input name="confirmCount" type="number" min="1" max="50" step="1" /><small>A rejected value is accepted when this many similar readings arrive in a row (a real change).</small></label>
+              <label><span>Stale reset (s)</span><input name="staleResetSec" type="number" min="1" step="1" /><small>After this long without data, the next value is accepted as a fresh start.</small></label>
+              <label class="check" id="angle-wrap"><input name="angle" type="checkbox" /><span>Angle (wraps at ±180°)</span><small>Compare as angles, so 179° and −179° are 2° apart.</small></label>
+            </div>
+          </fieldset>
+          <aside id="zones" class="zones" hidden>
+            <h3>Zones of this path</h3>
+            <div id="zones-body"></div>
+            <p class="muted small">Alarm zones from the Signal K metadata. Keep min/max outside the alarm zones, or the alarm can't trigger.</p>
+          </aside>
+          </div>
+
+          <div id="meta-notes" class="meta-notes" hidden></div>
+
+          <fieldset>
+            <legend>When a value is rejected</legend>
+            <p id="reject-state-note" class="muted small"></p>
+            <div class="grid">
+              <label id="f-onreject">
+                <span>Send instead</span>
+                <select name="onReject">
+                  <option value="dropThenNull">Nothing, then null</option>
+                  <option value="holdThenNull">Last good value, then null</option>
+                  <option value="drop">Nothing</option>
+                  <option value="hold">Last good value, no time limit</option>
+                </select>
+                <small id="onreject-help"></small>
+              </label>
+              <label id="f-nullafter"><span>Send null after (s)</span><input name="nullAfterSec" type="number" min="1" step="1" /><small>How long without an accepted value before displays are told "no data".</small></label>
+              <label id="f-alert"><span>Alert above (rejections / 60 s)</span><input name="alertThreshold" type="number" min="1" step="1" placeholder="off" /><small>Raises a Signal K notification "sensor unreliable". Empty = no alert.</small></label>
+              <label class="wide"><span>Note</span><input name="note" /></label>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Tune from data</legend>
+            <p class="muted small">Uses the data in the chart (live or history). Suggests limits from the observed range and thresholds at 3× the 99.9th percentile of normal changes.</p>
+            <div class="row">
+              <button type="button" id="suggest">Suggest thresholds</button>
+              <span id="suggest-out" class="suggest-out"></span>
+              <button type="button" id="suggest-apply" hidden>Apply</button>
+            </div>
+          </fieldset>
+
+          <div id="errors" class="note error" hidden></div>
+          <div class="form-actions">
+            <button type="button" id="delete" class="danger">Delete</button>
+            <span class="spacer"></span>
+            <span id="dirty" class="muted" hidden>Unsaved changes</span>
+            <button type="button" id="cancel">Cancel</button>
+            <button type="submit" class="primary">Save</button>
+          </div>
+        </form>
+      </section>
+    </main>
+
+    <section class="panel log">
+      <div class="panel-head">
+        <h2>Rejected values</h2>
+        <div class="actions">
+          <span class="muted small">last 100, newest first</span>
+          <button id="clear-log">Clear</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Time</th><th>Path</th><th>Source</th><th class="num">Value</th><th>Reason</th><th>Action</th></tr>
+          </thead>
+          <tbody id="log-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,53 @@
+{
+  "name": "signalk-spike-filter",
+  "version": "0.1.0",
+  "description": "Rule-based spike filter for any Signal K path: absolute limits, max rate of change, deviation from the running median and confirmation of consecutive readings. Rules are edited in a webapp with live and history charts.",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "public",
+    "icon.svg"
+  ],
+  "scripts": {
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node scripts/copy-shared.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "ci": "npm run typecheck && npm test && npm run build",
+    "prepare": "npm run build"
+  },
+  "keywords": [
+    "signalk-node-server-plugin",
+    "signalk-webapp",
+    "signalk-category-utility",
+    "signalk-category-instruments",
+    "filter",
+    "spike",
+    "outlier"
+  ],
+  "author": "altarceyhun",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/altarceyhun/signalk-spike-filter.git"
+  },
+  "homepage": "https://github.com/altarceyhun/signalk-spike-filter#readme",
+  "bugs": {
+    "url": "https://github.com/altarceyhun/signalk-spike-filter/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "signalk-plugin-enabled-by-default": false,
+  "signalk": {
+    "displayName": "Spike Filter",
+    "appIcon": "./icon.svg"
+  },
+  "devDependencies": {
+    "@signalk/server-api": "^2.35.0",
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.3",
+    "vitest": "^4.1.12"
+  }
+}
