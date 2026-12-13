@@ -118,6 +118,10 @@ export default function plugin(app: any) {
     },
 
     registerWithRouter(router: any) {
+      // Reading is open to anyone Signal K lets read (also without a login when
+      // the server allows read-only access); every change stays admin-only.
+      // Signal K servers without router.access keep every route admin-only.
+      const ro = typeof router.access === 'function' ? router.access('readonly') : router
       const need = (res: any): Engine | undefined => {
         if (!engine) res.status(503).json({ error: 'The plugin is not running.' })
         return engine
@@ -139,11 +143,11 @@ export default function plugin(app: any) {
         res.json({ rules })
       }
 
-      router.get('/api/sources', (_req: any, res: any) => {
+      ro.get('/api/sources', (_req: any, res: any) => {
         res.json(sources.list(Date.now()))
       })
 
-      router.get('/api/rules', (_req: any, res: any) => {
+      ro.get('/api/rules', (_req: any, res: any) => {
         const e = need(res)
         if (e) res.json({ rules: e.getRules() })
       })
@@ -154,7 +158,7 @@ export default function plugin(app: any) {
         applyRules(res, raw)
       })
 
-      router.get('/api/stats', (_req: any, res: any) => {
+      ro.get('/api/stats', (_req: any, res: any) => {
         const e = need(res)
         if (e) res.json({ bypass: e.bypass, stats: e.getStats(), alerts: e.activeAlerts() })
       })
@@ -166,7 +170,7 @@ export default function plugin(app: any) {
         res.json({ ok: true })
       })
 
-      router.get('/api/log', (_req: any, res: any) => {
+      ro.get('/api/log', (_req: any, res: any) => {
         const e = need(res)
         if (e) res.json({ entries: e.log.all() })
       })
@@ -178,7 +182,7 @@ export default function plugin(app: any) {
         res.json({ ok: true })
       })
 
-      router.get('/api/export', (_req: any, res: any) => {
+      ro.get('/api/export', (_req: any, res: any) => {
         const e = need(res)
         if (!e) return
         const stamp = new Date().toISOString().slice(0, 10)
@@ -203,7 +207,7 @@ export default function plugin(app: any) {
         applyRules(res, rules)
       })
 
-      router.get('/api/bypass', (_req: any, res: any) => {
+      ro.get('/api/bypass', (_req: any, res: any) => {
         const e = need(res)
         if (e) res.json({ bypass: e.bypass })
       })
@@ -221,14 +225,14 @@ export default function plugin(app: any) {
         res.json({ bypass: e.bypass })
       })
 
-      router.get('/api/resolve', (req: any, res: any) => {
+      ro.get('/api/resolve', (req: any, res: any) => {
         const e = need(res)
         if (!e) return
         const r = resolve(e.getRules(), String(req.query.path ?? ''), req.query.source ? String(req.query.source) : undefined)
         res.json({ winner: r.winner?.id ?? null, shadowed: r.shadowed.map((x) => x.id) })
       })
 
-      router.post('/api/watch', (req: any, res: any) => {
+      ro.post('/api/watch', (req: any, res: any) => {
         const e = need(res)
         if (!e) return
         const path = String(req.body?.path ?? '').trim()
@@ -236,14 +240,14 @@ export default function plugin(app: any) {
         res.json({ id: e.addWatch(path, String(req.body?.source ?? '').trim()), now: Date.now() })
       })
 
-      router.delete('/api/watch/:id', (req: any, res: any) => {
+      ro.delete('/api/watch/:id', (req: any, res: any) => {
         const e = need(res)
         if (!e) return
         e.removeWatch(String(req.params.id))
         res.json({ ok: true })
       })
 
-      router.get('/api/trace', (req: any, res: any) => {
+      ro.get('/api/trace', (req: any, res: any) => {
         const e = need(res)
         if (!e) return
         const samples = e.readWatch(String(req.query.id ?? ''), Number(req.query.since ?? 0) || 0)

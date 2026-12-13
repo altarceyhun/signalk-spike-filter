@@ -5,7 +5,7 @@
 import { runSeries } from './lib/filter.js'
 import { overlaps, pathMatches } from './lib/match.js'
 import { metadataNotes } from './lib/meta.js'
-import { clashText, defaultRule, duplicateOf, newId, normalizeRule, ruleToSI, validateRule } from './lib/rules.js'
+import { clashText, defaultRule, duplicateOf, newId, normalizeRule, REJECTED_PREFIX, ruleToSI, validateRule } from './lib/rules.js'
 import { suggest, suggestRanges } from './lib/suggest.js'
 import { TEMPLATES } from './lib/templates.js'
 import { absolute, describeRange, formatAbs, isLive, QUICK_RANGES, resolveRange, shift } from './lib/timerange.js'
@@ -34,7 +34,9 @@ const state = {
   watch: null, // {id, since}
   userPickedPath: false,
   lastSuggestion: null,
-  showRaw: false
+  showRaw: false,
+  /** true unless logged in as admin: everything is shown, nothing can be changed */
+  readOnly: false
 }
 
 // ---------------------------------------------------------------- api
@@ -48,6 +50,7 @@ async function api(path, opts = {}) {
   })
   if (res.status === 401 || res.status === 403) {
     $('#auth').hidden = false
+    $('#readonly-banner').hidden = true
     throw new Error('not authorized')
   }
   const data = await res.json().catch(() => ({}))
@@ -334,7 +337,8 @@ function writeBands(bands) {
           `<button type="button" class="band-del" aria-label="Remove range ${i + 1}" title="Remove this range">×</button></div>`
       )
       .join('')
-  $('#band-add').disabled = bands.length >= 10
+  $('#band-add').disabled = state.readOnly || bands.length >= 10
+  if (state.readOnly) for (const el of $('#bands').querySelectorAll('input, button')) el.disabled = true
   bandPlaceholders()
 }
 
@@ -374,6 +378,7 @@ function fillForm(r) {
   $('#form-title').textContent = state.isNew ? 'New rule' : r.path || 'Rule'
   const f = form.elements
   for (const el of form.querySelectorAll('input[name=state]')) el.checked = el.value === r.state
+  form.elements.recordRejected.checked = r.recordRejected
   f.path.value = r.path
   fillSources(r)
   fillUnits(r)
@@ -400,6 +405,7 @@ function readForm() {
     unit: f.unit.value,
     angle: !$('#angle-wrap').hidden && f.angle.checked,
     onReject: f.onReject.value,
+    recordRejected: f.recordRejected.checked,
     note: f.note.value
   }
   for (const k of NUM_FIELDS) raw[k] = f[k].value === '' ? null : Number(f[k].value)
@@ -430,6 +436,7 @@ function onRejectHelp() {
   $('#f-onreject').hidden = s === 'off'
   $('#f-nullafter').hidden = s === 'off' || !v.endsWith('ThenNull')
   $('#f-alert').hidden = s === 'off'
+  $('#f-record').hidden = s === 'off'
   $('#reject-state-note').textContent =
     s === 'off'
       ? 'The rule is off: nothing is checked.'
@@ -459,7 +466,7 @@ function showDuplicate() {
   const dup = d ? duplicateOf(state.rules, d) : undefined
   const box = $('#dup-warn')
   box.hidden = !dup
-  form.querySelector('button[type=submit]').disabled = !!dup
+  form.querySelector('button[type=submit]').disabled = state.readOnly || !!dup
   if (!dup) return
   const text = clashText(dup, d)
   box.innerHTML = `⚠ ${escapeHtml(text)} <button type="button" class="link" data-open="${escapeHtml(dup.id)}">Open that rule</button>`
@@ -636,6 +643,7 @@ form.addEventListener('keydown', (ev) => {
 
 form.addEventListener('submit', async (ev) => {
   ev.preventDefault()
+  if (state.readOnly) return
   // only a click (or keypress) on the Save button itself saves
   if (ev.submitter && ev.submitter.type !== 'submit') return
   const r = readForm()
@@ -1101,14 +1109,12 @@ async function loadHistory(gen, path, from, to) {
       const [a, b] = chunks[i]
       bar.firstElementChild.style.width = `${(i / chunks.length) * 100}%`
       if (chunks.length > 1) setChartMsg(`Loading history ${i + 1} / ${chunks.length}…`)
-      const q = new URLSearchParams({ paths: path, from: new Date(a).toISOString(), to: new Date(b).toISOString(), resolution: '1' })
+      // the path and its rejected values (published by the plugin), so the raw data can be rebuilt
+      const q = new URLSearchParams({ paths: `${path},${REJECTED_PREFIX}${path}`, from: new Date(a).toISOString(), to: new Date(b).toISOString(), resolution: '1' })
       const r = await fetch(`/signalk/v2/api/history/values?${q}`, { credentials: 'same-origin' })
       if (!r.ok) throw new Error(r.status === 404 || r.status === 501 ? 'No history provider is installed (for example signalk-to-influxdb2), so only live data is shown.' : `History API: ${r.status} ${r.statusText}`)
       const body = await r.json()
-      for (const row of body.data ?? []) {
-        const v = row[1]
-        if (typeof v === 'number' && Number.isFinite(v)) out.push({ t: Date.parse(row[0]), v, path, source: '' })
-      }
+      for (const x of mergeRejected(body.data ?? [], path)) out.push(x)
     }
   } catch (e) {
     if (gen === state.gen) {
@@ -1120,6 +1126,22 @@ async function loadHistory(gen, path, from, to) {
     setTimeout(() => (bar.hidden = true), 300)
   }
   if (gen === state.gen) state.hist = out
+}
+
+/**
+ * Rebuilds the raw data from history rows [time, value, rejected value]. Where
+ * the plugin recorded a rejected value, that value is what the sensor sent (the
+ * path itself then holds nothing, null or a held value), so it replaces the row.
+ */
+function mergeRejected(rows, path) {
+  const out = []
+  const ok = (v) => typeof v === 'number' && Number.isFinite(v)
+  for (const row of rows) {
+    const t = Date.parse(row[0])
+    if (ok(row[2])) out.push({ t, v: row[2], path, source: '', accept: false })
+    else if (ok(row[1])) out.push({ t, v: row[1], path, source: '' })
+  }
+  return out
 }
 
 async function startWatch(gen) {
@@ -1430,6 +1452,7 @@ function showSuggestion(s) {
   }
   $('#suggest-out').innerHTML = html
   $('#suggest-apply').hidden = false
+  $('#suggest-apply').disabled = state.readOnly
 }
 
 $('#suggest-apply').addEventListener('click', () => {
@@ -1572,8 +1595,28 @@ window.addEventListener('beforeunload', (ev) => {
 
 // ---------------------------------------------------------------- start
 
+/** Only an admin can change anything; everyone else who may read Signal K sees a read-only view. */
+async function checkAccess() {
+  let s = {}
+  try {
+    const r = await fetch('/skServer/loginStatus', { credentials: 'same-origin' })
+    if (r.ok) s = await r.json()
+  } catch {
+    // unknown: the API answers decide
+  }
+  // with security off there is no login status and everyone is admin
+  const admin = s.status === 'loggedIn' ? s.userLevel === 'admin' : s.authenticationRequired !== true
+  if (admin) return
+  state.readOnly = true
+  document.body.classList.add('read-only')
+  $('#readonly-banner').hidden = false
+  for (const id of ['#bypass', '#add-rule', '#tpl-btn', '#import', '#reset-stats', '#band-add', '#delete', '#save', '#suggest-apply']) $(id).disabled = true
+  for (const el of form.querySelectorAll('[name]')) el.disabled = true
+}
+
 async function init() {
   showRange()
+  await checkAccess()
   try {
     state.rules = (await api("/rules")).rules.map(normalizeRule)
   } catch (e) {

@@ -18,7 +18,8 @@ function setup(rules: Partial<Rule>[]) {
   return { e, notes, send, valueOf, advance: (ms: number) => (now += ms), get now() { return now } }
 }
 
-const DEPTH = { path: 'environment.depth.*', unit: 'm', min: 0, max: 300, maxRate: 1, maxMedianDev: 1 }
+// recording is tested on its own; the other tests look at the filtered values only
+const DEPTH = { path: 'environment.depth.*', unit: 'm', min: 0, max: 300, maxRate: 1, maxMedianDev: 1, recordRejected: false }
 
 describe('engine', () => {
   it('passes paths without a rule untouched, as the same object', () => {
@@ -181,6 +182,47 @@ describe('engine', () => {
       expect.objectContaining({ path: 'notifications.spikeFilter.environment.depth.belowKeel.can0_115', value: expect.objectContaining({ state: 'normal' }) }),
       expect.objectContaining({ path: 'notifications.spikeFilter.bypass', value: expect.objectContaining({ state: 'normal' }) })
     ])
+  })
+
+  it('publishes rejected values under spikeFilter.rejected, keeping source and update', () => {
+    const { send, advance } = setup([{ ...DEPTH, onReject: 'drop', recordRejected: true }])
+    send('environment.depth.belowKeel', 4)
+    advance(1000)
+    const out = send('environment.depth.belowKeel', 1200)
+    expect(out?.updates).toHaveLength(1)
+    expect(out.updates[0].$source).toBe('can0.115')
+    expect(out.updates[0].values).toEqual([{ path: 'spikeFilter.rejected.environment.depth.belowKeel', value: 1200 }])
+  })
+
+  it('records rejections in monitor mode too, next to the unchanged value', () => {
+    const { send, advance } = setup([{ ...DEPTH, state: 'monitor', recordRejected: true }])
+    send('environment.depth.belowKeel', 4)
+    advance(1000)
+    const out = send('environment.depth.belowKeel', 1200)
+    expect(out.updates[0].values).toEqual([
+      { path: 'environment.depth.belowKeel', value: 1200 },
+      { path: 'spikeFilter.rejected.environment.depth.belowKeel', value: 1200 }
+    ])
+  })
+
+  it('records a rejected object key under its own path', () => {
+    const { send, advance } = setup([{ path: 'navigation.attitude.roll', unit: 'rad', min: -1, max: 1 }])
+    send('navigation.attitude', { roll: 0.1, pitch: 0 })
+    advance(1000)
+    const out = send('navigation.attitude', { roll: 1.9, pitch: 0.01 })
+    expect(out.updates[0].values).toEqual([
+      { path: 'navigation.attitude', value: { roll: 0.1, pitch: 0.01 } },
+      { path: 'spikeFilter.rejected.navigation.attitude.roll', value: 1.9 }
+    ])
+  })
+
+  it('does not record when recordRejected is off, and never filters its own paths', () => {
+    const { send, advance } = setup([{ ...DEPTH, onReject: 'drop', recordRejected: false }, { path: '*', min: 0, max: 1 }])
+    send('environment.depth.belowKeel', 4)
+    advance(1000)
+    expect(send('environment.depth.belowKeel', 1200)).toBeUndefined()
+    const own = send('spikeFilter.rejected.environment.depth.belowKeel', 1200)
+    expect(own.updates[0].values[0].value).toBe(1200)
   })
 
   it('does not alert at exactly the threshold', () => {

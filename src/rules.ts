@@ -39,8 +39,13 @@ export interface Rule {
   angle: boolean
   /** rejections per 60 s that raise a notification; null = off */
   alertThreshold: number | null
+  /** also publish each rejected value under REJECTED_PREFIX + path, so the history keeps it */
+  recordRejected: boolean
   note: string
 }
+
+/** Rejected values are published under this prefix, e.g. spikeFilter.rejected.environment.depth.belowKeel */
+export const REJECTED_PREFIX = 'spikeFilter.rejected.'
 
 export const MEDIAN_WINDOW = 5
 
@@ -66,6 +71,7 @@ export function defaultRule(partial: Partial<Rule> = {}): Rule {
     staleResetSec: 30,
     angle: false,
     alertThreshold: 10,
+    recordRejected: true,
     note: '',
     ...partial
   }
@@ -131,6 +137,7 @@ export function normalizeRule(raw: unknown): Rule {
     staleResetSec: num(r.staleResetSec) ?? d.staleResetSec,
     angle: Boolean(r.angle),
     alertThreshold: r.alertThreshold === undefined ? d.alertThreshold : num(r.alertThreshold),
+    recordRejected: r.recordRejected === undefined ? d.recordRejected : Boolean(r.recordRejected),
     note: str(r.note, '')
   }
 }

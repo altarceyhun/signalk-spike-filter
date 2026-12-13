@@ -20,8 +20,11 @@
     <div id="bypass-banner" class="banner" hidden>
       Bypass is ON: nothing is filtered. Values that would be rejected are only counted.
     </div>
+    <div id="readonly-banner" class="banner" hidden>
+      Read-only: log in as an admin to change rules. <a href="/admin/#/login" target="_blank" rel="noopener">Log in to Signal K</a>, then reload.
+    </div>
     <div id="auth" class="banner" hidden>
-      This page needs an admin login. <a href="/admin/#/login" target="_blank" rel="noopener">Log in to Signal K</a>, then reload.
+      This page needs a login. <a href="/admin/#/login" target="_blank" rel="noopener">Log in to Signal K</a>, then reload.
     </div>
 
     <main>
@@ -39,7 +42,7 @@
         <ul id="rule-list" class="rule-list"></ul>
         <div class="panel-foot">
           <a id="export" class="button" href="/plugins/signalk-spike-filter/api/export" download>Export</a>
-          <label class="button">Import<input type="file" id="import" accept="application/json,.json" hidden /></label>
+          <label class="button import-btn">Import<input type="file" id="import" accept="application/json,.json" hidden /></label>
           <button id="reset-stats" title="Set all counters to zero">Reset counters</button>
         </div>
       </aside>
@@ -217,6 +220,7 @@
               </label>
               <label id="f-nullafter"><span>Send null after (s)</span><input name="nullAfterSec" type="number" min="1" step="1" /><small>How long without an accepted value before displays are told "no data".</small></label>
               <label id="f-alert"><span>Alert above (rejections / 60 s)</span><input name="alertThreshold" type="number" min="1" step="1" placeholder="off" /><small>Raises a Signal K notification "sensor unreliable". Empty = no alert.</small></label>
+              <label class="check wide" id="f-record"><input name="recordRejected" type="checkbox" /><span>Record rejected values in history</span><small>Also sends each rejected value to <code>spikeFilter.rejected.&lt;path&gt;</code>, so a history logger (for example signalk-to-influxdb2) keeps it and the chart can still show the unfiltered data later.</small></label>
               <label class="wide"><span>Note</span><input name="note" /></label>
             </div>
           </fieldset>
@@ -237,7 +241,7 @@
             <span class="spacer"></span>
             <span id="dirty" class="muted" hidden>Unsaved changes</span>
             <button type="button" id="cancel">Cancel</button>
-            <button type="submit" class="primary">Save</button>
+            <button type="submit" id="save" class="primary">Save</button>
           </div>
         </form>
       </section>

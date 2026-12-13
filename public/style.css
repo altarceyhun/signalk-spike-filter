@@ -405,3 +405,8 @@ button[type=submit]:disabled { opacity: 0.5; cursor: not-allowed; }
 .sug-ranges { width: auto; margin-top: 6px; border-collapse: collapse; font-size: 12.5px; }
 .sug-ranges th, .sug-ranges td { padding: 3px 18px 3px 0; border-bottom: 1px solid var(--line); text-align: left; }
 .sug-ranges .num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* read-only view (not logged in as admin) */
+.read-only .import-btn { opacity: 0.5; pointer-events: none; }
+.read-only #dirty, .read-only #unsaved-badge { display: none; }
+button:disabled, input:disabled, select:disabled { cursor: not-allowed; }

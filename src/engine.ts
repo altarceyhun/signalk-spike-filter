@@ -5,7 +5,7 @@
 import { evaluate, newState, type FilterState, type RuleSI, type Verdict } from './filter.js'
 import { Ring, type RejectionEntry } from './log.js'
 import { pathMatches, Resolver } from './match.js'
-import { ruleToSI, type Rule } from './rules.js'
+import { REJECTED_PREFIX, ruleToSI, type Rule } from './rules.js'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -70,6 +70,8 @@ export class Engine {
   private alerts = new Map<string, { times: number[]; active: boolean; lastReject: number; path: string; note: string }>()
   readonly log = new Ring<RejectionEntry>(100)
   bypass = false
+  /** rejected values of the update being processed, published under REJECTED_PREFIX */
+  private recorded: { path: string; value: number }[] = []
 
   constructor(
     private readonly notify: Notify,
@@ -146,6 +148,7 @@ export class Engine {
       const src: string = u.$source ?? ''
       const values: any[] = []
       let uChanged = false
+      this.recorded = []
       for (const pv of u.values) {
         const out = this.processValue(pv?.path, pv?.value, src, t)
         if (out === pv.value) values.push(pv)
@@ -153,6 +156,11 @@ export class Engine {
           uChanged = true
           if (out !== DROP) values.push({ ...pv, value: out })
         }
+      }
+      if (this.recorded.length > 0) {
+        uChanged = true
+        values.push(...this.recorded)
+        this.recorded = []
       }
       if (!uChanged) updates.push(u)
       else {
@@ -166,7 +174,7 @@ export class Engine {
   }
 
   private processValue(path: unknown, value: unknown, src: string, t: number): unknown {
-    if (typeof path !== 'string') return value
+    if (typeof path !== 'string' || path.startsWith(REJECTED_PREFIX)) return value
     if (typeof value === 'number') {
       const o = this.checkLeaf(path, src, value, t, false)
       return o.kind === 'pass' ? value : o.kind === 'drop' ? DROP : o.value
@@ -212,6 +220,7 @@ export class Engine {
     }
 
     this.noteAlert(rule, leaf, src, t)
+    if (rule.recordRejected) this.recorded.push({ path: REJECTED_PREFIX + leaf, value: v })
     const entry = (action: RejectionEntry['action']): RejectionEntry => ({
       t,
       ruleId: rule.id,

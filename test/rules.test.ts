@@ -27,6 +27,12 @@ describe('units', () => {
 })
 
 describe('rules', () => {
+  it('records rejected values by default, also for rules saved before the option existed', () => {
+    expect(defaultRule().recordRejected).toBe(true)
+    expect(normalizeRule({ path: 'a.b' }).recordRejected).toBe(true)
+    expect(normalizeRule({ path: 'a.b', recordRejected: false }).recordRejected).toBe(false)
+  })
+
   it('accepts every template', () => {
     for (const t of TEMPLATES) expect(validateRule(defaultRule(t.rule)), t.name).toEqual([])
   })

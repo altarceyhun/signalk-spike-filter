@@ -35,6 +35,12 @@ You choose this for each rule:
 
 For values with several parts (for example roll inside `navigation.attitude`), only the bad part is replaced with its last good value. The other parts are still sent.
 
+### Rejected values stay in your history
+
+Once a rule filters, your data logger only receives the filtered data. So the plugin also sends every rejected value to its own path: `spikeFilter.rejected.<path>` (for example `spikeFilter.rejected.environment.depth.belowKeel`). A logger such as signalk-to-influxdb2 records it like any other path. The chart puts the two together again, so you can still see the unfiltered data and test new rules on old data. This only keeps a few values: the spikes.
+
+This is on by default (option "Record rejected values in history" in each rule). It works in Monitor mode too.
+
 ### Rule states
 
 - **Off:** the rule does nothing.
@@ -45,7 +51,7 @@ Start with Monitor. Look at the chart. When the rule only catches real spikes, s
 
 ## The web page
 
-Open **Spike Filter** in the Signal K Webapps menu. You must be logged in as admin.
+Open **Spike Filter** in the Signal K Webapps menu. To change anything you must be logged in as admin. Without that, the page is read-only: you see the rules, counters, log and charts, a red banner says so, and nothing can be changed. Without any login this needs Signal K's "Allow Readonly Access" setting.
 
 **Rule list**
 - Shows every rule with its state and counters.
@@ -62,7 +68,7 @@ Open **Spike Filter** in the Signal K Webapps menu. You must be logged in as adm
 - Shows the data of the path for a time range you choose (like in Grafana). Past data comes from the Signal K history API (for example the signalk-to-influxdb2 plugin). If the range ends at "now", live data is added as it arrives.
 - Your rule is tested on this data at once, even before you save it.
 - Rejected values are marked: ✕ outside min/max, ▲ too fast, ● too far from median.
-- Hold the "show unfiltered" button to see the raw data.
+- Hold the "show unfiltered" button to see the raw data. For past data this uses the recorded rejected values (see above). For times when a rule filtered but did not record them, the raw data is lost.
 - Move the mouse over the chart for details. A table lists all rejected values.
 
 **Suggest thresholds**
@@ -81,7 +87,7 @@ Rules are saved in the plugin's data folder (`rules.json`). Saving the plugin's 
 
 ## REST API
 
-The web page uses this API. You can also use it from scripts, for example to back up your rules. Admin login is needed. All calls start with `/plugins/signalk-spike-filter/api`.
+The web page uses this API. You can also use it from scripts, for example to back up your rules. All calls start with `/plugins/signalk-spike-filter/api`. Reading (`GET`, and the live chart calls) is open to every user who may read Signal K data; all changes need an admin login.
 
 | Call | What it does |
 |---|---|
