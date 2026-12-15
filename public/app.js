@@ -88,9 +88,9 @@ function compact(n) {
 
 const unitLabel = (id) => (id === 'SI' ? '' : unitDef(id).label)
 
+/** Local date and time, the same format as the time range fields: 2026-12-15 09:30:12 */
 function fmtTime(t) {
-  const d = new Date(t)
-  return new Date().toDateString() === d.toDateString() ? d.toLocaleTimeString() : d.toLocaleString()
+  return formatAbs(t)
 }
 
 function debounce(fn, ms) {
