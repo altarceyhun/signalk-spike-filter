@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/altarceyhun/signalk-spike-filter/compare/v0.2.0...v0.2.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* always show the date in the rejected values log ([f31d7c3](https://github.com/altarceyhun/signalk-spike-filter/commit/f31d7c36e65786f634fb4c2b2d30318df88c649a))
+
 ## [0.2.0](https://github.com/altarceyhun/signalk-spike-filter/compare/v0.1.0...v0.2.0) (2026-12-13)
 
 
