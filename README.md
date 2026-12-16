@@ -67,7 +67,8 @@ Open **Spike Filter** in the Signal K Webapps menu. To change anything you must 
 **Chart**
 - Shows the data of the path for a time range you choose (like in Grafana). Past data comes from the Signal K history API (for example the signalk-to-influxdb2 plugin). If the range ends at "now", live data is added as it arrives.
 - Your rule is tested on this data at once, even before you save it.
-- Rejected values are marked: ✕ outside min/max, ▲ too fast, ● too far from median.
+- Rejected values are marked: ✕ outside min/max, ▲ too fast, ● too far from median. When there are many, the chart shows only the highest and lowest per few pixels, smaller and lighter, under the data line. Turn off "Rejected marks" to see them only as short red ticks along the bottom.
+- If the rule sends the last good value instead, the chart draws that value as a dashed line (until "Send null after" runs out).
 - Hold the "show unfiltered" button to see the raw data. For past data this uses the recorded rejected values (see above). For times when a rule filtered but did not record them, the raw data is lost.
 - Move the mouse over the chart for details. A table lists all rejected values.
 

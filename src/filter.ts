@@ -174,3 +174,29 @@ export function runSeries(r: RuleSI, samples: readonly Sample[]): Verdict[] {
   const st = newState()
   return samples.map((s) => evaluate(r, st, s.v, s.t))
 }
+
+/**
+ * What the plugin sends instead of each rejected value when the rule holds the
+ * last good value ('hold', 'holdThenNull'): that value, or null where it sends
+ * nothing or null. Mirrors the engine for one stream, so the chart can draw it.
+ */
+export function heldValues(
+  onReject: string,
+  nullAfterMs: number,
+  samples: readonly Sample[],
+  verdicts: readonly Verdict[]
+): (number | null)[] {
+  const out: (number | null)[] = new Array(samples.length).fill(null)
+  if (onReject !== 'hold' && onReject !== 'holdThenNull') return out
+  let last: number | undefined
+  let since = samples[0]?.t ?? 0
+  for (let i = 0; i < samples.length; i++) {
+    if (verdicts[i].accept) {
+      last = samples[i].v
+      since = samples[i].t
+    } else if (last !== undefined && (onReject === 'hold' || samples[i].t - since < nullAfterMs)) {
+      out[i] = last
+    }
+  }
+  return out
+}

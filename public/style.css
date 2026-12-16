@@ -247,6 +247,7 @@ label.switch, label.inline { flex-direction: row; align-items: center; gap: 6px;
 .legend span { display: inline-flex; align-items: center; gap: 4px; }
 .legend i { font-style: normal; display: inline-block; min-width: 12px; text-align: center; }
 .lg-line { width: 16px; height: 2px; background: var(--series); }
+.lg-held { width: 16px; height: 0; border-top: 2px dashed var(--series); }
 .lg-x, .lg-tri, .lg-dot, .lg-hollow { color: var(--crit); }
 .lg-dia { color: var(--aqua); }
 .lg-ring { color: var(--ink-2); }

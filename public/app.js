@@ -2,7 +2,7 @@
 // chart (history + live), metadata checks and the rejected-values log.
 // Runs the same filter code as the server (lib/*.js) for the previews.
 
-import { runSeries } from './lib/filter.js'
+import { heldValues, runSeries } from './lib/filter.js'
 import { overlaps, pathMatches } from './lib/match.js'
 import { metadataNotes } from './lib/meta.js'
 import { clashText, defaultRule, duplicateOf, newId, normalizeRule, REJECTED_PREFIX, ruleToSI, validateRule } from './lib/rules.js'
@@ -1248,6 +1248,10 @@ function renderChart() {
   const conv = (v) => fromSI(v, unit)
   const fmtV = ang ? (v) => fmtNum(ang.real(v)) : fmtNum
   const shown = samples.map((s, i) => ({ t: s.t, v: ang ? ang.unwrap(conv(s.v), i) : conv(s.v), source: s.source }))
+  // the last good value the plugin sends instead of a rejected one (hold modes)
+  const held = state.showRaw
+    ? undefined
+    : heldValues(d.onReject, d.nullAfterSec * 1000, samples, verdicts).map((h, i) => (h === null ? null : ang ? ang.unwrap(conv(h), i) : conv(h)))
   const vds = verdicts.map((v, i) => ({
     ...v,
     rate: v.rate === undefined ? undefined : convD(v.rate),
@@ -1284,6 +1288,7 @@ function renderChart() {
     medians: vds.map((v) => (v.median === undefined ? null : v.median)),
     dev: state.showRaw ? undefined : (d.maxMedianDev ?? undefined),
     server,
+    held,
     ghost,
     xRange
   })
@@ -1395,6 +1400,14 @@ function renderTable(shown, vds) {
 }
 
 $('#fit').addEventListener('change', () => chart.setFit($('#fit').checked))
+// rejected values as markers, or (off) only as ticks along the bottom edge; remembered in this browser
+$('#marks-toggle').checked = localStorage.getItem('spikeFilter.marks') !== 'off'
+chart.setMarks($('#marks-toggle').checked)
+$('#marks-toggle').addEventListener('change', () => {
+  const on = $('#marks-toggle').checked
+  localStorage.setItem('spikeFilter.marks', on ? 'on' : 'off')
+  chart.setMarks(on)
+})
 $('#table-toggle').addEventListener('change', () => {
   if (!$('#table-toggle').checked) $('#table-wrap').hidden = true
   renderChart()

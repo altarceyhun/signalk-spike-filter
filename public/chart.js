@@ -6,6 +6,10 @@
 // range is a tinted band, and the running median ± max deviation is a
 // translucent envelope. Values far outside the view are pinned to the top or
 // bottom edge with their value, so one 1200 m spike can't flatten the chart.
+// When the rule holds the last good value, that value is a dashed line.
+// Markers are thinned to the extremes of each few pixels and drawn under the
+// line, so thousands of rejections can't hide the data; switched off, they
+// become ticks along the bottom edge.
 
 import uPlot from './vendor/uPlot.esm.js'
 
@@ -41,6 +45,7 @@ export function createRuleChart(el, tip, cb = {}) {
   let plot
   let model = null // last data passed to set()
   let fit = true
+  let showMarks = true
   let t = theme()
 
   function marker(ctx, shape, x, y, r, color, hollow) {
@@ -197,9 +202,67 @@ export function createRuleChart(el, tip, cb = {}) {
       if (g.v !== undefined && inView(g.v)) hline(u, ctx, u.valToPos(g.v, 'y', true), t.ghost, [2, 3], `suggested ${g.name} ${fmt(g.v)} ${unit}`, g.name === 'max' ? 'top' : 'bottom')
     }
 
-    const r = 4.5 * devicePixelRatio
+  }
+
+  /** Thins marks: per column of COL px, the lowest and highest in view and the farthest pinned ones. */
+  const COL = 2
+  function thinMarks(u, inView, ymax) {
     const xs = u.data[0]
     const [xmin, xmax] = [u.scales.x.min, u.scales.x.max]
+    const cols = new Map()
+    const keep = []
+    for (const i of model.marks) {
+      const x0 = xs[i]
+      if (x0 < xmin || x0 > xmax) continue
+      const vd = model.verdicts[i]
+      if (vd.accept) {
+        keep.push(i)
+        continue
+      }
+      const v = model.samples[i].v
+      const key = Math.round(u.valToPos(x0, 'x') / COL) * 4 + (inView(v) ? 0 : v > ymax ? 1 : 2)
+      const c = cols.get(key)
+      if (!c) cols.set(key, { lo: i, hi: i })
+      else {
+        if (v < model.samples[c.lo].v) c.lo = i
+        if (v > model.samples[c.hi].v) c.hi = i
+      }
+      if (model.server && model.server[i] !== undefined && model.server[i] !== vd.accept) keep.push(i)
+    }
+    for (const [key, c] of cols) {
+      const edge = key % 4
+      if (edge === 1) keep.push(c.hi)
+      else if (edge === 2) keep.push(c.lo)
+      else keep.push(...(c.lo === c.hi ? [c.lo] : [c.lo, c.hi]))
+    }
+    return [...new Set(keep)].sort((a, b) => a - b)
+  }
+
+  // Markers for rejected (and confirmed) values, drawn before the lines so the accepted line stays on top.
+  function drawMarks(u) {
+    if (!model || !model.marks?.length) return
+    const { ctx } = u
+    const { left, top, width, height } = u.bbox
+    const [ymin, ymax] = [u.scales.y.min, u.scales.y.max]
+    const inView = (v) => v >= ymin && v <= ymax
+    const fmt = model.fmt
+    const xs = u.data[0]
+    const list = thinMarks(u, inView, ymax)
+    if (!showMarks) {
+      // ticks along the bottom edge: where values were rejected, without covering the data
+      ctx.save()
+      ctx.fillStyle = t.crit
+      const h = 6 * devicePixelRatio
+      for (const i of list) {
+        if (model.verdicts[i].accept) continue
+        ctx.fillRect(Math.round(u.valToPos(xs[i], 'x', true)), top + height - h, Math.max(1, devicePixelRatio), h)
+      }
+      ctx.restore()
+      return
+    }
+    // many marks: smaller and translucent
+    const dense = list.length > 300
+    const r = (dense ? 2.8 : 4.5) * devicePixelRatio
     // pinned value labels: skip one when it would touch the previous label or the limit note
     const lastLabelX = { up: -Infinity, down: -Infinity }
     const noteRight = left + 110 * devicePixelRatio
@@ -207,9 +270,9 @@ export function createRuleChart(el, tip, cb = {}) {
     ctx.beginPath()
     ctx.rect(left - r * 2, top - r * 2, width + r * 4, height + r * 4)
     ctx.clip()
-    for (const i of model.marks) {
+    if (dense) ctx.globalAlpha = 0.6
+    for (const i of list) {
       const x0 = xs[i]
-      if (x0 < xmin || x0 > xmax) continue
       const s = model.samples[i]
       const vd = model.verdicts[i]
       const x = u.valToPos(x0, 'x', true)
@@ -255,6 +318,8 @@ export function createRuleChart(el, tip, cb = {}) {
         ? `<span class="ok">accepted${vd.confirmed ? ' (confirmed)' : vd.fresh ? ' (first value)' : vd.unchecked ? ' (outside check range)' : ''}</span>`
         : `<span class="bad">${model.hollow ? 'would be rejected' : 'rejected'}: ${REASON_LABEL[vd.reason]}</span>`
     ]
+    const h = model.held?.[i]
+    if (!vd.accept && h !== null && h !== undefined) rows.push(`${model.hollow ? 'would send' : 'sent'} <b>${fmt(h)} ${esc(unit)}</b> (last good value)`)
     const limRate = vd.maxRate ?? model.limits.maxRate
     const limDev = vd.maxMedianDev ?? model.limits.maxMedianDev
     if (vd.rate !== undefined) rows.push(`rate ${model.fmtDelta(vd.rate)} ${unit}/s${limRate !== undefined ? ` (limit ${model.fmtDelta(limRate)})` : ''}`)
@@ -343,11 +408,12 @@ export function createRuleChart(el, tip, cb = {}) {
           },
           { label: 'median', stroke: t.envelope, width: 1, points: { show: false }, gaps: wrapGaps },
           { label: 'upper', stroke: 'transparent', width: 0, points: { show: false }, gaps: wrapGaps },
-          { label: 'lower', stroke: 'transparent', width: 0, points: { show: false }, gaps: wrapGaps }
+          { label: 'lower', stroke: 'transparent', width: 0, points: { show: false }, gaps: wrapGaps },
+          { label: 'held', stroke: t.series, width: 1.5, dash: [5, 4], spanGaps: false, points: { show: false }, gaps: wrapGaps }
         ],
         bands: [{ series: [3, 4], fill: t.envelope }],
         hooks: {
-          drawClear: [drawBackground],
+          drawClear: [drawBackground, drawMarks],
           draw: [drawForeground],
           setCursor: [tooltip],
           setSelect: [
@@ -408,14 +474,14 @@ export function createRuleChart(el, tip, cb = {}) {
   }
 
   function empty() {
-    return [[], [], [], [], []]
+    return [[], [], [], [], [], []]
   }
 
   /**
    * @param m {{samples:{t:number,v:number,source?:string}[], verdicts:object[], limits:object,
    *   hollow:boolean, unitLabel:string, fmt:(v:number)=>string, fmtDelta:(v:number)=>string,
    *   medians?: (number|null)[], dev?: number, server?: (boolean|undefined)[], ghost?: {name:string,v:number}[],
-   *   xRange?: [number, number], turn?: number}} m   xRange in ms fixes the x axis to the selected time range;
+   *   xRange?: [number, number], turn?: number, held?: (number|null)[]}} m   xRange in ms fixes the x axis to the selected time range;
    *   turn (360 for degrees) marks an angle: lines are not drawn across the seam
    *   values already converted to the display unit
    */
@@ -427,6 +493,14 @@ export function createRuleChart(el, tip, cb = {}) {
     const up = new Array(n)
     const lo = new Array(n)
     const marks = []
+    // the held value, from the last accepted value on, so the dashed line starts where the solid one stops
+    const held = new Array(n).fill(null)
+    for (let i = 0; i < n; i++) {
+      const h = m.held?.[i]
+      if (h === null || h === undefined) continue
+      held[i] = h
+      if (i > 0 && m.verdicts[i - 1].accept) held[i - 1] = m.samples[i - 1].v
+    }
     for (let i = 0; i < n; i++) {
       const s = m.samples[i]
       const vd = m.verdicts[i]
@@ -440,10 +514,10 @@ export function createRuleChart(el, tip, cb = {}) {
       lo[i] = md !== null && md !== undefined && dv !== undefined ? md - dv : null
       if (!vd.accept || vd.confirmed || (m.server && m.server[i] !== undefined && m.server[i] !== vd.accept)) marks.push(i)
     }
-    const breaks = m.turn ? [null, seamBreaks(acc, m.turn), seamBreaks(med, m.turn), seamBreaks(up, m.turn), seamBreaks(lo, m.turn)] : null
+    const breaks = m.turn ? [null, seamBreaks(acc, m.turn), seamBreaks(med, m.turn), seamBreaks(up, m.turn), seamBreaks(lo, m.turn), seamBreaks(held, m.turn)] : null
     const lone = []
     for (let i = 0; i < n; i++) if (acc[i] !== null && (i === 0 || acc[i - 1] === null) && (i === n - 1 || acc[i + 1] === null)) lone.push(i)
-    model = { ...m, marks, breaks, lone, data: [x, acc, med, up, lo] }
+    model = { ...m, marks, breaks, lone, data: [x, acc, med, up, lo, held] }
     if (!plot) build()
     else plot.setData(model.data)
     if (n === 0 && plot) plot.redraw()
@@ -465,6 +539,11 @@ export function createRuleChart(el, tip, cb = {}) {
 
   return {
     set,
+    /** off: rejected values are ticks along the bottom edge instead of markers */
+    setMarks(on) {
+      showMarks = on
+      plot?.redraw()
+    },
     setFit(on) {
       fit = on
       if (plot && model) {

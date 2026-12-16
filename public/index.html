@@ -147,11 +147,13 @@
               <span id="summary" class="chip"></span>
               <span class="spacer"></span>
               <button type="button" id="raw-hold" title="Hold to see the data without the filter; release to see it filtered again" aria-pressed="false">Hold: show unfiltered</button>
+              <label class="inline" title="Off: rejected values are only short ticks along the bottom of the chart"><input type="checkbox" id="marks-toggle" checked /> Rejected marks</label>
               <label class="inline"><input type="checkbox" id="fit" checked /> Fit to accepted values</label>
               <label class="inline"><input type="checkbox" id="table-toggle" /> Table</label>
             </div>
             <div class="legend" aria-hidden="true">
               <span><i class="lg-line"></i>accepted</span>
+              <span><i class="lg-held"></i>last good value sent</span>
               <span><i class="lg-x">✕</i>limit</span>
               <span><i class="lg-tri">▲</i>max rate</span>
               <span><i class="lg-dot">●</i>median</span>

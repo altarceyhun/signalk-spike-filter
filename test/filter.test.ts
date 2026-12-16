@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diff, evaluate, median, newState, runSeries, type RuleSI } from '../src/filter.js'
+import { diff, evaluate, heldValues, median, newState, runSeries, type RuleSI } from '../src/filter.js'
 import { defaultRule, ruleToSI } from '../src/rules.js'
 
 const series = (vs: number[], stepMs = 1000) => vs.map((v, i) => ({ v, t: 1_000_000 + i * stepMs }))
@@ -99,5 +99,21 @@ describe('filter', () => {
     const v = runSeries(r, series([10, 10, 50]))
     expect(v[2]).toMatchObject({ accept: false, reason: 'rate', median: 10 })
     expect(v[2]!.rate).toBeCloseTo(40)
+  })
+})
+
+describe('heldValues', () => {
+  const ss = series([5, 6, 99, 99, 99, 7], 1000)
+  const vd = ss.map((s) => ({ accept: s.v !== 99 }))
+  it('holds the last good value while rejected', () => {
+    expect(heldValues('hold', 1000, ss, vd)).toEqual([null, null, 6, 6, 6, null])
+  })
+  it('stops holding after nullAfter without an accepted value', () => {
+    expect(heldValues('holdThenNull', 2500, ss, vd)).toEqual([null, null, 6, 6, null, null])
+  })
+  it('holds nothing before the first accepted value or when dropping', () => {
+    const v2 = [{ accept: false }, ...vd.slice(1)]
+    expect(heldValues('hold', 1000, ss, v2)[0]).toBeNull()
+    expect(heldValues('dropThenNull', 1000, ss, vd).every((x) => x === null)).toBe(true)
   })
 })
