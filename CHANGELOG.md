@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/altarceyhun/signalk-spike-filter/compare/v0.2.1...v0.3.0) (2026-12-16)
+
+
+### Features
+
+* show held values on the chart and keep dense rejection marks readable ([718d93e](https://github.com/altarceyhun/signalk-spike-filter/commit/718d93e616238b465f5631cff4aa897ab10dd643))
+
 ## [0.2.1](https://github.com/altarceyhun/signalk-spike-filter/compare/v0.2.0...v0.2.1) (2026-12-15)
 
 
