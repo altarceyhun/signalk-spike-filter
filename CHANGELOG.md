@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/altarceyhun/signalk-spike-filter/compare/v0.3.0...v0.4.0) (2026-12-18)
+
+
+### Features
+
+* clearer checks, range strip, phone layout and theme button ([9bc8c8b](https://github.com/altarceyhun/signalk-spike-filter/commit/9bc8c8b78d65015f6ba4f173bb348bfae64540d0))
+
 ## [0.3.0](https://github.com/altarceyhun/signalk-spike-filter/compare/v0.2.1...v0.3.0) (2026-12-16)
 
 
