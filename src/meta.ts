@@ -46,11 +46,19 @@ export function metadataNotes(rule: Rule, meta: PathMeta | undefined): MetaNote[
       continue
     }
     if (lo < min || hi > max) {
-      notes.push({ level: 'warn', text: `Part of the ${name} lies outside min/max: values there are rejected and won't raise the alarm.` })
+      // the alarm still triggers in the part inside min/max; only values beyond min/max are lost
+      const cut = [lo < min ? `below min ${f(min)}` : '', hi > max ? `above max ${f(max)}` : ''].filter(Boolean).join(' and ')
+      const which = lo < min && hi > max ? 'min and max' : lo < min ? 'min' : 'max'
+      notes.push({
+        level: 'info',
+        text: `The ${name} can still trigger between ${f(Math.max(lo, min))} and ${f(Math.min(hi, max))}. Values ${cut} are rejected, so keep ${which} beyond the real values you expect.`
+      })
     }
     // rate/median checks inside the zone delay a sudden entry
     const bands = si.bands?.length ? si.bands : [{}]
-    const touches = bands.some((b) => lo <= (b.to ?? Infinity) && hi >= (b.from ?? -Infinity))
+    // outside the ranges the rule's own thresholds apply, so with those every zone is checked
+    const ruleChecks = si.maxRate !== undefined || si.maxMedianDev !== undefined
+    const touches = ruleChecks || bands.some((b) => lo <= (b.to ?? Infinity) && hi >= (b.from ?? -Infinity))
     const anyCheck = si.maxRate !== undefined || si.maxMedianDev !== undefined || (si.bands ?? []).some((b) => b.maxRate !== undefined || b.maxMedianDev !== undefined)
     const checked = anyCheck && rule.confirmCount > 1
     if (checked && touches) {

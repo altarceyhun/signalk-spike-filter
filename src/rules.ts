@@ -133,7 +133,8 @@ export function normalizeRule(raw: unknown): Rule {
     bands: readBands(r),
     maxRate: num(r.maxRate),
     maxMedianDev: num(r.maxMedianDev),
-    confirmCount: num(r.confirmCount) ?? d.confirmCount,
+    // 1 would accept every suspicious value at once (no check at all): the least is 2
+    confirmCount: num(r.confirmCount) === 1 ? 2 : (num(r.confirmCount) ?? d.confirmCount),
     staleResetSec: num(r.staleResetSec) ?? d.staleResetSec,
     angle: Boolean(r.angle),
     alertThreshold: r.alertThreshold === undefined ? d.alertThreshold : num(r.alertThreshold),
@@ -157,13 +158,109 @@ export function validateRule(r: Rule): string[] {
   if (r.bands.length > MAX_BANDS) e.push(`At most ${MAX_BANDS} check ranges.`)
   if (r.maxRate !== null && !(r.maxRate > 0)) e.push('Max rate must be greater than 0.')
   if (r.maxMedianDev !== null && !(r.maxMedianDev > 0)) e.push('Median deviation must be greater than 0.')
-  if (!Number.isInteger(r.confirmCount) || r.confirmCount < 1 || r.confirmCount > 50) e.push('Confirm count must be a whole number from 1 to 50.')
-  if (!(r.staleResetSec >= 1)) e.push('Stale reset must be at least 1 s.')
+  if (!Number.isInteger(r.confirmCount) || r.confirmCount < 2 || r.confirmCount > 50) e.push('Confirm after must be a whole number from 2 to 50.')
+  if (!(r.staleResetSec >= 1)) e.push('Restart after must be at least 1 s.')
   if (!(r.nullAfterSec >= 1)) e.push('"Null after" must be at least 1 s.')
   if (r.alertThreshold !== null && !(Number.isInteger(r.alertThreshold) && r.alertThreshold >= 1)) e.push('Alert threshold must be a whole number of at least 1, or empty.')
   const bandChecks = r.bands.some((b) => b.maxRate !== null || b.maxMedianDev !== null)
   if (r.min === null && r.max === null && r.maxRate === null && r.maxMedianDev === null && !bandChecks) e.push('Set at least one check: min, max, max rate or median deviation.')
   return e
+}
+
+export interface RuleNote {
+  level: 'warn' | 'info'
+  text: string
+  /** shown next to this form field instead of with the other notes */
+  field?: string
+}
+
+/** Hints about settings that are allowed but don't do what they seem to; they don't block saving. */
+export function ruleNotes(r: Rule): RuleNote[] {
+  const n: RuleNote[] = []
+  const bs = r.bands
+  if (bs.length > 0) {
+    // the rule's values apply outside the ranges and where a range leaves them empty
+    const outside = ruleSegments(r).some((s) => s.kind === 'all')
+    if (!outside && r.maxRate !== null && bs.every((b) => b.maxRate !== null))
+      n.push({ level: 'info', text: "The rule's max rate is not used: the check ranges cover all values and each has its own." })
+    if (!outside && r.maxMedianDev !== null && bs.every((b) => b.maxMedianDev !== null))
+      n.push({ level: 'info', text: "The rule's max deviation is not used: the check ranges cover all values and each has its own." })
+    for (let i = 0; i < bs.length; i++) {
+      for (let j = i + 1; j < bs.length; j++) {
+        const a = bs[i]!
+        const b = bs[j]!
+        // ranges that only touch (0–10 and 10–50) don't count
+        if ((a.from ?? -Infinity) < (b.to ?? Infinity) && (b.from ?? -Infinity) < (a.to ?? Infinity)) {
+          n.push({ level: 'warn', text: `Check ranges ${i + 1} and ${j + 1} overlap: where they do, range ${i + 1} is used.` })
+        }
+      }
+    }
+  }
+  if (r.onReject.endsWith('ThenNull') && r.nullAfterSec >= r.staleResetSec) {
+    n.push({
+      level: 'warn',
+      field: 'nullAfterSec',
+      text: `Must be shorter than Restart after (${r.staleResetSec} s), otherwise null is never sent: the filter restarts first.`
+    })
+  }
+  return n
+}
+
+export interface Segment {
+  from: number
+  to: number
+  /** rejected: beyond min/max; range: inside check range `range`; all: the rule's own thresholds; unchecked: only min/max */
+  kind: 'rejected' | 'range' | 'all' | 'unchecked'
+  /** 1-based number of the check range that applies */
+  range?: number
+  /** other ranges that also cover this part (the first one wins) */
+  overlaps?: number[]
+  maxRate?: number
+  maxMedianDev?: number
+}
+
+/**
+ * What happens to values along the axis, from low to high: the parts beyond
+ * min/max, each check range with the thresholds that apply in it, and the
+ * unchecked gaps. Values in the rule's unit; open ends are ±Infinity (angles
+ * without min/max end at ±180° / ±π). Mirrors evaluate()/thresholdsFor().
+ */
+export function ruleSegments(r: Rule): Segment[] {
+  const half = r.unit === 'deg' ? 180 : Math.PI
+  const lo = r.min ?? (r.angle ? -half : -Infinity)
+  const hi = r.max ?? (r.angle ? half : Infinity)
+  const pts = new Set<number>([lo, hi])
+  for (const b of r.bands) for (const x of [b.from, b.to]) if (x !== null && x > lo && x < hi) pts.add(x)
+  const xs = [...pts].sort((a, b) => a - b)
+  const out: Segment[] = []
+  if (r.min !== null) out.push({ from: -Infinity, to: r.min, kind: 'rejected' })
+  const opt = (v: number | null) => (v === null ? undefined : v)
+  for (let i = 0; i + 1 < xs.length; i++) {
+    const a = xs[i]!
+    const b = xs[i + 1]!
+    const m = a === -Infinity ? (b === Infinity ? 0 : b - 1) : b === Infinity ? a + 1 : (a + b) / 2
+    let seg: Segment
+    if (r.bands.length === 0) {
+      seg = r.maxRate === null && r.maxMedianDev === null ? { from: a, to: b, kind: 'unchecked' } : { from: a, to: b, kind: 'all', maxRate: opt(r.maxRate), maxMedianDev: opt(r.maxMedianDev) }
+    } else {
+      const hit = r.bands.map((x, k) => ((x.from === null || m >= x.from) && (x.to === null || m <= x.to) ? k : -1)).filter((k) => k >= 0)
+      // outside every range the rule's own thresholds apply (none = only min/max)
+      if (hit.length === 0)
+        seg = r.maxRate === null && r.maxMedianDev === null ? { from: a, to: b, kind: 'unchecked' } : { from: a, to: b, kind: 'all', maxRate: opt(r.maxRate), maxMedianDev: opt(r.maxMedianDev) }
+      else {
+        const band = r.bands[hit[0]!]!
+        seg = { from: a, to: b, kind: 'range', range: hit[0]! + 1, maxRate: opt(band.maxRate ?? r.maxRate), maxMedianDev: opt(band.maxMedianDev ?? r.maxMedianDev) }
+        if (hit.length > 1) seg.overlaps = hit.slice(1).map((k) => k + 1)
+      }
+    }
+    const prev = out[out.length - 1]
+    const same = (x: Segment, y: Segment) =>
+      x.kind === y.kind && x.range === y.range && String(x.overlaps) === String(y.overlaps) && x.maxRate === y.maxRate && x.maxMedianDev === y.maxMedianDev
+    if (prev && prev.kind !== 'rejected' && same(prev, seg)) prev.to = b
+    else out.push(seg)
+  }
+  if (r.max !== null) out.push({ from: r.max, to: Infinity, kind: 'rejected' })
+  return out
 }
 
 export function validateRules(rules: Rule[]): string[] {

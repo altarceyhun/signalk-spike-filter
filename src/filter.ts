@@ -91,13 +91,14 @@ function pushHist(st: FilterState, s: Sample) {
 
 /**
  * The thresholds that apply to a new value: the rule's, overridden by those of
- * the first check range it falls in; undefined when it is outside every range.
+ * the first check range it falls in. Outside every range the rule's own apply;
+ * undefined (no rate/median check) when the rule has none.
  */
 function thresholdsFor(r: RuleSI, v: number): { maxRate?: number; maxMedianDev?: number } | undefined {
-  if (!r.bands || r.bands.length === 0) return { maxRate: r.maxRate, maxMedianDev: r.maxMedianDev }
-  const b = r.bands.find((x) => (x.from === undefined || v >= x.from) && (x.to === undefined || v <= x.to))
-  if (!b) return undefined
-  return { maxRate: b.maxRate ?? r.maxRate, maxMedianDev: b.maxMedianDev ?? r.maxMedianDev }
+  const b = r.bands?.find((x) => (x.from === undefined || v >= x.from) && (x.to === undefined || v <= x.to))
+  if (b) return { maxRate: b.maxRate ?? r.maxRate, maxMedianDev: b.maxMedianDev ?? r.maxMedianDev }
+  if (r.maxRate === undefined && r.maxMedianDev === undefined) return undefined
+  return { maxRate: r.maxRate, maxMedianDev: r.maxMedianDev }
 }
 
 /**

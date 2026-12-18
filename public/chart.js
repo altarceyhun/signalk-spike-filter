@@ -27,6 +27,7 @@ function theme() {
     crit: css('--crit'),
     aqua: css('--aqua'),
     band: css('--band'),
+    bandEdge: css('--band-edge'),
     envelope: css('--envelope'),
     ghost: css('--ghost'),
     hatch: css('--hatch')
@@ -124,6 +125,30 @@ export function createRuleChart(el, tip, cb = {}) {
     ctx.restore()
   }
 
+  /**
+   * Where the check ranges meet the view: their visible edges, one label per
+   * range (above its upper edge, else above its lower edge), and the ranges
+   * that fill the whole view.
+   */
+  function bandMarks(u) {
+    const { top, height } = u.bbox
+    const yOf = (v) => u.valToPos(v, 'y', true)
+    const edges = []
+    const labels = []
+    const inside = []
+    for (const b of model?.limits?.bands ?? []) {
+      const yTo = b.to !== undefined ? yOf(b.to) : -Infinity
+      const yFrom = b.from !== undefined ? yOf(b.from) : Infinity
+      const showTo = yTo > top && yTo < top + height
+      const showFrom = yFrom > top && yFrom < top + height
+      if (showTo) edges.push([yTo])
+      if (showFrom) edges.push([yFrom])
+      if (showTo || showFrom) labels.push([showTo ? yTo : yFrom, b.label])
+      else if (yTo <= top && yFrom >= top + height) inside.push(b.label)
+    }
+    return { edges, labels, inside }
+  }
+
   // Background: hatched beyond limits, tinted check range.
   function drawBackground(u) {
     if (!model) return
@@ -140,6 +165,17 @@ export function createRuleChart(el, tip, cb = {}) {
         ctx.fillStyle = t.band
         ctx.fillRect(left, y1, width, y2 - y1)
       }
+    }
+    // dotted edges of the check ranges (their labels are drawn on top, in drawForeground)
+    for (const [y] of bandMarks(u).edges) {
+      ctx.strokeStyle = t.bandEdge
+      ctx.lineWidth = devicePixelRatio
+      ctx.setLineDash([2 * devicePixelRatio, 3 * devicePixelRatio])
+      ctx.beginPath()
+      ctx.moveTo(left, y)
+      ctx.lineTo(left + width, y)
+      ctx.stroke()
+      ctx.setLineDash([])
     }
     const pat = hatchPattern(ctx)
     if (lim.max !== undefined) {
@@ -198,6 +234,30 @@ export function createRuleChart(el, tip, cb = {}) {
         ctx.restore()
       }
     }
+    // check range labels, on a backing so the data line can't hide them
+    const bm = bandMarks(u)
+    const tag = (text, x, y) => {
+      ctx.save()
+      ctx.font = `${10 * devicePixelRatio}px system-ui, sans-serif`
+      const tw = ctx.measureText(text).width
+      const lh = 13 * devicePixelRatio
+      ctx.fillStyle = t.surface
+      ctx.globalAlpha = 0.85
+      ctx.fillRect(x - 2 * devicePixelRatio, y - lh, tw + 4 * devicePixelRatio, lh)
+      ctx.globalAlpha = 1
+      ctx.fillStyle = t.bandEdge
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'bottom'
+      ctx.fillText(text, x, y - 1 * devicePixelRatio)
+      ctx.restore()
+    }
+    // right-aligned, clear of the limit notes on the left
+    const tagR = (text, y) => {
+      ctx.font = `${10 * devicePixelRatio}px system-ui, sans-serif`
+      tag(text, Math.max(left + 4 * devicePixelRatio, left + width - ctx.measureText(text).width - 6 * devicePixelRatio), y)
+    }
+    for (const [y, label] of bm.labels) if (label && y - 14 * devicePixelRatio > top) tagR(label, y - 1 * devicePixelRatio)
+    if (bm.inside.length) tagR(`inside ${bm.inside.join(', ')}`, top + 16 * devicePixelRatio)
     for (const g of model.ghost ?? []) {
       if (g.v !== undefined && inView(g.v)) hline(u, ctx, u.valToPos(g.v, 'y', true), t.ghost, [2, 3], `suggested ${g.name} ${fmt(g.v)} ${unit}`, g.name === 'max' ? 'top' : 'bottom')
     }
@@ -393,7 +453,7 @@ export function createRuleChart(el, tip, cb = {}) {
           x: { time: true, range: (u, min, max) => (model?.xRange ? [model.xRange[0] / 1000, model.xRange[1] / 1000] : [min, max]) },
           y: { range: yRange }
         },
-        axes: [{ ...axis }, { ...axis, size: 60, values: (u, vals) => vals.map((v) => (model ? model.fmt(v) : v)) }],
+        axes: [{ ...axis }, { ...axis, size: w < 500 ? 44 : 60, values: (u, vals) => vals.map((v) => (model ? model.fmt(v) : v)) }],
         series: [
           {},
           {
@@ -539,6 +599,8 @@ export function createRuleChart(el, tip, cb = {}) {
 
   return {
     set,
+    /** rebuild with the current theme colours (after the theme button) */
+    retheme: build,
     /** off: rejected values are ticks along the bottom edge instead of markers */
     setMarks(on) {
       showMarks = on

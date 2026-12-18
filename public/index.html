@@ -7,6 +7,13 @@
     <link rel="icon" href="icon.svg" />
     <link rel="stylesheet" href="vendor/uPlot.min.css" />
     <link rel="stylesheet" href="style.css" />
+    <script>
+      // the chosen theme, before the first paint (auto = follow the device)
+      try {
+        const t = localStorage.getItem('spikeFilter.theme')
+        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t
+      } catch {}
+    </script>
   </head>
   <body>
     <header class="top">
@@ -16,6 +23,7 @@
         <input type="checkbox" id="bypass" />
         <span>Bypass all filtering</span>
       </label>
+      <button type="button" id="theme" class="theme-btn" title="Theme: auto" aria-label="Theme: auto">◐</button>
     </header>
     <div id="bypass-banner" class="banner" hidden>
       Bypass is ON: nothing is filtered. Values that would be rejected are only counted.
@@ -146,11 +154,15 @@
             <div class="chart-bar secondary">
               <span id="summary" class="chip"></span>
               <span class="spacer"></span>
-              <button type="button" id="raw-hold" title="Hold to see the data without the filter; release to see it filtered again" aria-pressed="false">Hold: show unfiltered</button>
-              <label class="inline" title="Off: rejected values are only short ticks along the bottom of the chart"><input type="checkbox" id="marks-toggle" checked /> Rejected marks</label>
-              <label class="inline"><input type="checkbox" id="fit" checked /> Fit to accepted values</label>
-              <label class="inline"><input type="checkbox" id="table-toggle" /> Table</label>
+              <div class="chart-opts">
+                <label class="inline" title="Show the data without the filter"><input type="checkbox" id="raw-toggle" /> Show unfiltered</label>
+                <label class="inline" title="Off: rejected values are only short ticks along the bottom of the chart"><input type="checkbox" id="marks-toggle" checked /> Rejected marks</label>
+                <label class="inline"><input type="checkbox" id="fit" checked /> Fit to accepted values</label>
+                <label class="inline"><input type="checkbox" id="table-toggle" /> Table</label>
+              </div>
             </div>
+            <details class="legend-box" open>
+            <summary>Legend</summary>
             <div class="legend" aria-hidden="true">
               <span><i class="lg-line"></i>accepted</span>
               <span><i class="lg-held"></i>last good value sent</span>
@@ -163,6 +175,7 @@
               <span><i class="lg-band"></i>check range</span>
               <span><i class="lg-env"></i>median ± max deviation</span>
             </div>
+            </details>
             <div class="chart-wrap">
               <div id="chart"></div>
               <div id="tip" class="tip" hidden></div>
@@ -182,25 +195,26 @@
           <fieldset class="checks">
             <legend>Checks</legend>
             <div class="grid">
-              <label><span>Min</span><input name="min" type="number" step="any" /><small>Lower values are always rejected.</small></label>
-              <label><span>Max</span><input name="max" type="number" step="any" /><small>Higher values are always rejected.</small></label>
+              <label><span>Min</span><input name="min" type="number" step="any" /><small>Values below this are always rejected. Empty = no lower limit.</small></label>
+              <label><span>Max</span><input name="max" type="number" step="any" /><small>Values above this are always rejected. Empty = no upper limit.</small></label>
+              <label><span>Max rate (per s)</span><input name="maxRate" type="number" step="any" min="0" /><small>How much the value may change in one second, compared with the last good value. A faster jump is suspicious. Empty = not checked.</small><small class="band-hint" hidden>With check ranges: used outside the ranges, and inside a range that leaves this field empty. Leave it empty to check only inside the ranges.</small></label>
+              <label><span>Max deviation from median</span><input name="maxMedianDev" type="number" step="any" min="0" /><small>How far a value may be from the middle of the last 5 good values. Further away is suspicious. Empty = not checked.</small><small class="band-hint" hidden>With check ranges: used outside the ranges, and inside a range that leaves this field empty. Leave it empty to check only inside the ranges.</small></label>
               <div class="wide bands-box">
                 <span class="lbl">Check ranges</span>
+                <small>Optional. Give some value ranges their own max rate / deviation, for example tighter limits from 0 to 10 m. An empty bound is open-ended; an empty field uses the rule's value above. Outside the ranges the rule's values apply; if those are empty, values there skip these two checks. Min and max always apply.</small>
                 <div id="bands" class="bands"></div>
                 <button type="button" id="band-add">+ Add range</button>
-                <small>Rate and median checks only apply to new values inside one of these ranges, for example 0–10 and 50–(empty). An empty bound is open-ended. No ranges = check every value. Min and max always apply.</small>
               </div>
-              <label><span>Max rate (per s)</span><input name="maxRate" type="number" step="any" min="0" /><small>Largest believable change per second versus the last accepted value.</small></label>
-              <label><span>Max deviation from median</span><input name="maxMedianDev" type="number" step="any" min="0" /><small>Largest distance from the median of the last 5 accepted values.</small></label>
-              <label><span>Confirm after</span><input name="confirmCount" type="number" min="1" max="50" step="1" /><small>A rejected value is accepted when this many similar readings arrive in a row (a real change).</small></label>
-              <label><span>Stale reset (s)</span><input name="staleResetSec" type="number" min="1" step="1" /><small>After this long without data, the next value is accepted as a fresh start.</small></label>
-              <label class="check" id="angle-wrap"><input name="angle" type="checkbox" /><span>Angle (wraps at ±180°)</span><small>Compare as angles, so 179° and −179° are 2° apart.</small></label>
+              <label><span>Confirm after</span><input name="confirmCount" type="number" min="2" max="50" step="1" /><small>A suspicious value is rejected, but if the same new level comes this many times in a row, it is a real change and is accepted.</small></label>
+              <label><span>Restart after (s)</span><input name="staleResetSec" type="number" min="1" step="1" /><small>If no value has been accepted for this long, the next value is accepted as a new start, without the rate and deviation checks (min and max still apply). This happens when the sensor was quiet (for example turned off), or when every value was rejected, so the filter can never get stuck.</small></label>
+              <label class="check" id="angle-wrap"><input name="angle" type="checkbox" /><span>Angle (wraps at ±180°)</span><small>For angles such as heading or wind angle: 179° and −179° are 2° apart, not 358°.</small></label>
             </div>
+            <div id="range-strip" class="range-strip" hidden></div>
           </fieldset>
           <aside id="zones" class="zones" hidden>
             <h3>Zones of this path</h3>
             <div id="zones-body"></div>
-            <p class="muted small">Alarm zones from the Signal K metadata. Keep min/max outside the alarm zones, or the alarm can't trigger.</p>
+            <p class="muted small">Alarm zones from the Signal K metadata. Min/max must leave room for the start of each alarm zone, or that alarm can't trigger.</p>
           </aside>
           </div>
 
@@ -213,14 +227,16 @@
               <label id="f-onreject">
                 <span>Send instead</span>
                 <select name="onReject">
-                  <option value="dropThenNull">Nothing, then null</option>
-                  <option value="holdThenNull">Last good value, then null</option>
+                  <option value="dropThenNull">Nothing, then "no data"</option>
+                  <option value="holdThenNull">Last good value, then "no data"</option>
                   <option value="drop">Nothing</option>
-                  <option value="hold">Last good value, no time limit</option>
+                  <option value="hold">Last good value</option>
                 </select>
                 <small id="onreject-help"></small>
+                <small id="onreject-restart"></small>
+                <small id="onreject-object" hidden>For parts of an object (like roll in attitude), only the bad part is replaced with its last good value; the other parts are still sent.</small>
               </label>
-              <label id="f-nullafter"><span>Send null after (s)</span><input name="nullAfterSec" type="number" min="1" step="1" /><small>How long without an accepted value before displays are told "no data".</small></label>
+              <label id="f-nullafter"><span>Send null after (s)</span><input name="nullAfterSec" type="number" min="1" step="1" /><small>How long without a good value before null is sent once, so displays show "no data".</small><small id="nullafter-warn" class="field-warn" hidden></small></label>
               <label id="f-alert"><span>Alert above (rejections / 60 s)</span><input name="alertThreshold" type="number" min="1" step="1" placeholder="off" /><small>Raises a Signal K notification "sensor unreliable". Empty = no alert.</small></label>
               <label class="check wide" id="f-record"><input name="recordRejected" type="checkbox" /><span>Record rejected values in history</span><small>Also sends each rejected value to <code>spikeFilter.rejected.&lt;path&gt;</code>, so a history logger (for example signalk-to-influxdb2) keeps it and the chart can still show the unfiltered data later.</small></label>
               <label class="wide"><span>Note</span><input name="note" /></label>
@@ -230,6 +246,7 @@
           <fieldset>
             <legend>Tune from data</legend>
             <p class="muted small">Uses the data in the chart (live or history). Suggests limits from the observed range and thresholds at 3× the 99.9th percentile of normal changes.</p>
+            <p class="muted small">Tip: pick a time range that shows normal use: the value at rest, its normal fast changes (for example an engine warming up and then running steady, or a boat tacking) and only a few spikes. The suggestion learns what "normal" looks like. With many spikes in the range the limits come out too loose; with no movement at all they come out too tight.</p>
             <div class="row">
               <button type="button" id="suggest">Suggest thresholds</button>
               <span id="suggest-out" class="suggest-out"></span>

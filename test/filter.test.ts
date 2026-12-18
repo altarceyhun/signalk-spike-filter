@@ -17,8 +17,8 @@ describe('filter', () => {
     expect(accepted(depth(), [10, 1200, 1200, 1200, 1200])).toEqual([true, false, false, false, false])
   })
 
-  it('checks only inside any of several ranges (0–10 m and from 50 m)', () => {
-    const r = depth({ maxRate: 1, maxMedianDev: 1, confirmCount: 2, bands: [{ from: 0, to: 10, maxRate: null, maxMedianDev: null }, { from: 50, to: null, maxRate: null, maxMedianDev: null }] })
+  it('checks only inside the ranges when the rule itself has no rate/deviation', () => {
+    const r = depth({ maxRate: null, maxMedianDev: null, confirmCount: 2, bands: [{ from: 0, to: 10, maxRate: 1, maxMedianDev: 1 }, { from: 50, to: null, maxRate: 1, maxMedianDev: 1 }] })
     // a jump to 5 m is in 0–10: checked and rejected; 30 m lies between the ranges: accepted unchecked;
     // 80 m is in the second range: checked and rejected
     expect(accepted(r, [20, 20, 5, 20, 30, 30, 80])).toEqual([true, true, false, true, true, true, false])
@@ -32,10 +32,17 @@ describe('filter', () => {
     expect(accepted(r, [80, 81, 80, 88, 80])).toEqual([true, true, true, true, true])
   })
 
+  it("uses the rule's own thresholds outside the ranges", () => {
+    const r = depth({ maxRate: 1, maxMedianDev: 1, confirmCount: 2, bands: [{ from: 0, to: 10, maxRate: 5, maxMedianDev: 5 }] })
+    // 20 → 30 m lies outside 0–10 m: the rule's 1 m/s applies and rejects it; 4 → 7 m inside: 5 m/s, accepted
+    expect(accepted(r, [20, 20, 30, 20])).toEqual([true, true, false, true])
+    expect(accepted(r, [4, 4, 7, 7])).toEqual([true, true, true, true])
+  })
+
   it('leaves values outside the check range unchecked (band >= 50 m)', () => {
     // recorded false returns, 2026-12-09 22:32
     const real = [4.36, 4.33, 1.22, 4.33, 1.35, 4.3]
-    expect(accepted(depth({ bands: [{ from: 50, to: null, maxRate: null, maxMedianDev: null }] }), real).every(Boolean)).toBe(true)
+    expect(accepted(depth({ maxRate: null, maxMedianDev: null, bands: [{ from: 50, to: null, maxRate: 10, maxMedianDev: 20 }] }), real).every(Boolean)).toBe(true)
   })
 
   it('drops the recorded false returns when the whole range is checked', () => {

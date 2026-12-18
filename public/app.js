@@ -5,7 +5,7 @@
 import { heldValues, runSeries } from './lib/filter.js'
 import { overlaps, pathMatches } from './lib/match.js'
 import { metadataNotes } from './lib/meta.js'
-import { clashText, defaultRule, duplicateOf, newId, normalizeRule, REJECTED_PREFIX, ruleToSI, validateRule } from './lib/rules.js'
+import { clashText, defaultRule, duplicateOf, newId, normalizeRule, REJECTED_PREFIX, ruleNotes, ruleSegments, ruleToSI, validateRule } from './lib/rules.js'
 import { suggest, suggestRanges } from './lib/suggest.js'
 import { TEMPLATES } from './lib/templates.js'
 import { absolute, describeRange, formatAbs, isLive, QUICK_RANGES, resolveRange, shift } from './lib/timerange.js'
@@ -153,7 +153,7 @@ function walk(node, prefix, out) {
       for (const [k, x] of Object.entries(v)) {
         if (typeof x !== 'number') continue
         const units = meta.properties?.[k]?.units ?? (prefix === 'navigation.attitude' ? 'rad' : undefined)
-        out.push({ path: `${prefix}.${k}`, value: x, sources, meta: { units } })
+        out.push({ path: `${prefix}.${k}`, value: x, sources, meta: { units }, sub: true })
       }
     }
     return
@@ -332,8 +332,9 @@ function writeBands(bands) {
           `<input class="band-from" type="number" step="any" placeholder="open" aria-label="Range ${i + 1} from" value="${v(b.from)}" />` +
           `<span>–</span><input class="band-to" type="number" step="any" placeholder="open" aria-label="Range ${i + 1} to" value="${v(b.to)}" />` +
           `<span class="muted">${u}</span>` +
-          `<input class="band-rate" type="number" step="any" min="0" aria-label="Range ${i + 1} max rate" value="${v(b.maxRate)}" />` +
-          `<input class="band-dev" type="number" step="any" min="0" aria-label="Range ${i + 1} max deviation from median" value="${v(b.maxMedianDev)}" />` +
+          // the small labels are shown only on phones, where the header row is hidden
+          `<span class="band-cell band-cell-rate"><span class="band-l">Max rate (${u}/s)</span><input class="band-rate" type="number" step="any" min="0" aria-label="Range ${i + 1} max rate" value="${v(b.maxRate)}" /></span>` +
+          `<span class="band-cell band-cell-dev"><span class="band-l">Max deviation (${u})</span><input class="band-dev" type="number" step="any" min="0" aria-label="Range ${i + 1} max deviation from median" value="${v(b.maxMedianDev)}" /></span>` +
           `<button type="button" class="band-del" aria-label="Remove range ${i + 1}" title="Remove this range">×</button></div>`
       )
       .join('')
@@ -346,8 +347,74 @@ function writeBands(bands) {
 function bandPlaceholders() {
   const f = form.elements
   const ph = (x) => (x === '' ? 'not checked' : `rule: ${x}`)
+  // phones hide the header row, so the placeholders name the fields
+  const phone = matchMedia('(max-width: 600px)').matches
   for (const el of $('#bands').querySelectorAll('.band-rate')) el.placeholder = ph(f.maxRate.value)
   for (const el of $('#bands').querySelectorAll('.band-dev')) el.placeholder = ph(f.maxMedianDev.value)
+  for (const el of $('#bands').querySelectorAll('.band-from')) el.placeholder = phone ? 'from (open)' : 'open'
+  for (const el of $('#bands').querySelectorAll('.band-to')) el.placeholder = phone ? 'to (open)' : 'open'
+  const hasBands = $('#bands').querySelector('.band-row') !== null
+  for (const el of form.querySelectorAll('.band-hint')) el.hidden = !hasBands
+  renderRangeStrip()
+}
+
+/**
+ * A strip under the checks: what happens to values from low to high (rejected
+ * beyond min/max, which check range and thresholds apply, unchecked gaps). Not
+ * to scale: every part gets the same width, so a 0–10 range next to 0–200 stays readable.
+ */
+function renderRangeStrip() {
+  const box = $('#range-strip')
+  if (!state.draft) return (box.hidden = true)
+  const r = readForm()
+  const segs = ruleSegments(r)
+  if (segs.every((s) => s.kind === 'unchecked')) {
+    box.hidden = true
+    return
+  }
+  const u = unitLabel(r.unit)
+  const val = (v) => (v === -Infinity ? '−∞' : v === Infinity ? '+∞' : fmtNum(v))
+  const th = (s) => {
+    const parts = []
+    if (s.maxRate !== undefined) parts.push(`rate ${fmtNum(s.maxRate)} ${u}/s`)
+    if (s.maxMedianDev !== undefined) parts.push(`dev ${fmtNum(s.maxMedianDev)} ${u}`)
+    return parts.join(' · ') || 'no rate/deviation check'
+  }
+  const text = (s, i) => {
+    if (s.kind === 'rejected') return ['rejected', i === 0 ? 'below min' : 'above max']
+    if (s.kind === 'unchecked') return ['not checked', 'only min/max']
+    if (s.kind === 'all') return [r.bands.length ? "rule's values" : 'checked', th(s)]
+    return [`Range ${s.range}${s.overlaps ? ` (overlaps ${s.overlaps.join(', ')})` : ''}`, th(s)]
+  }
+  // the live value of the path, in the rule's unit, placed in its part
+  let now = ''
+  let nowIdx = -1
+  let nowV
+  const p = r.path ? matchingPaths(r.path).find((x) => typeof x.value === 'number') : undefined
+  if (p) {
+    const v = fromSI(p.value, r.unit)
+    const i = segs.findIndex((s) => v >= s.from && v <= s.to)
+    nowIdx = i
+    nowV = v
+    if (i >= 0) {
+      const s = segs[i]
+      const frac = Number.isFinite(s.from) && Number.isFinite(s.to) && s.to > s.from ? (v - s.from) / (s.to - s.from) : 0.5
+      now = `<div class="rs-now" style="left:${(((i + frac) / segs.length) * 100).toFixed(2)}%">▲ now ${escapeHtml(fmtNum(v))} ${escapeHtml(u)}</div>`
+    }
+  }
+  box.innerHTML =
+    `<div class="rs-bar">` +
+    segs
+      .map((s, i) => {
+        const [a, b] = text(s, i)
+        const here = i === nowIdx ? `<em class="rs-here">◀ now ${escapeHtml(fmtNum(nowV))} ${escapeHtml(u)}</em>` : ''
+        return `<div class="rs-seg rs-${s.kind}"><i class="rs-span">${escapeHtml(val(s.from))} – ${escapeHtml(val(s.to))}</i><b>${escapeHtml(a)}</b><span>${escapeHtml(b)}</span>${here}</div>`
+      })
+      .join('') +
+    `</div><div class="rs-axis">` +
+    segs.map((s, i) => `<span>${escapeHtml(val(s.from))}${i === segs.length - 1 ? `<em>${escapeHtml(val(s.to))}</em>` : ''}</span>`).join('') +
+    `</div><div class="rs-foot">${now}<span class="muted small">Values in ${escapeHtml(u || 'SI units')}. Not to scale: every part has the same width.</span></div>`
+  box.hidden = false
 }
 
 function readBands() {
@@ -421,18 +488,26 @@ function stateHelp() {
   onRejectHelp()
 }
 
+/** n = "Send null after", s = "Restart after", both in seconds */
 const ONREJECT_HELP = {
-  dropThenNull: 'Short spikes are dropped; if no good value arrives for a while, null tells displays "no data".',
-  holdThenNull: 'The last good value is repeated with a fresh timestamp; if no good value arrives for a while, null tells displays "no data".',
-  drop: 'Displays keep the last good value; its timestamp ages if the problem lasts.',
-  hold: '⚠ Displays keep showing the last good value as if it were fresh, even if the sensor keeps failing.'
+  dropThenNull: (n) => `A rejected value is not sent. If no good value comes for ${n} s, null is sent once, so displays show "no data". The next good value is sent normally.`,
+  holdThenNull: (n) => `The last good value is sent again instead, with a new time. After ${n} s without a good value, null is sent once, so displays show "no data".`,
+  drop: () => 'A rejected value is not sent. Displays keep the last value, and its age shows that it is old.',
+  hold: (n, s) => `The last good value is sent again with a new time, until a good value comes or ${s} s pass (Restart after). ⚠ Displays can't see that the sensor has a problem.`
 }
 
 /** Only the fields that matter for the chosen state and action are shown. */
 function onRejectHelp() {
   const v = form.elements.onReject.value
   const s = form.querySelector('input[name=state]:checked')?.value ?? 'monitor'
-  $('#onreject-help').textContent = ONREJECT_HELP[v] ?? ''
+  const f = form.elements
+  const n = f.nullAfterSec.value || '?'
+  const sec = f.staleResetSec.value || '?'
+  $('#onreject-help').textContent = ONREJECT_HELP[v]?.(n, sec) ?? ''
+  $('#onreject-restart').textContent = `After ${sec} s without a good value (Restart after), the next value is accepted as a new start.`
+  $('#onreject-restart').hidden = v === 'hold'
+  const path = state.draft?.path
+  $('#onreject-object').hidden = s === 'off' || !path || !matchingPaths(path).some((p) => p.sub)
   $('#f-onreject').hidden = s === 'off'
   $('#f-nullafter').hidden = s === 'off' || !v.endsWith('ThenNull')
   $('#f-alert').hidden = s === 'off'
@@ -503,6 +578,12 @@ function showMetaNotes() {
   for (const p of paths) {
     for (const n of metadataNotes(d, p.meta)) notes.push({ ...n, text: (paths.length > 1 ? `${p.path}: ` : '') + n.text })
   }
+  // settings that are allowed but don't do what they seem to; field notes go next to their field
+  const rn = ruleNotes(d)
+  const nullWarn = rn.find((n) => n.field === 'nullAfterSec')
+  $('#nullafter-warn').textContent = nullWarn ? `⚠ ${nullWarn.text}` : ''
+  $('#nullafter-warn').hidden = !nullWarn
+  for (const n of rn) if (!n.field) notes.push(n)
   box.hidden = notes.length === 0
   box.innerHTML = notes.map((n) => `<div class="note ${n.level}">${n.level === 'warn' ? '⚠ ' : 'ℹ '}${escapeHtml(n.text)}</div>`).join('')
 }
@@ -527,7 +608,7 @@ function showZones() {
     if (hi < min || lo > max) return 'out'
     return lo < min || hi > max ? 'part' : 'ok'
   }
-  const FIT_NOTE = { ok: '', part: ' <span title="Part of this zone is outside min/max">⚠</span>', out: ' <span title="This zone is entirely outside min/max">⚠</span>' }
+  const FIT_NOTE = { ok: '', part: ' <span title="The alarm can trigger, but values beyond min/max in this zone are rejected">ℹ</span>', out: ' <span title="This zone is entirely outside min/max">⚠</span>' }
   $('#zones-body').innerHTML = withZones
     .map(
       (p) =>
@@ -1263,7 +1344,11 @@ function renderChart() {
   const limits = {
     min: d.min ?? undefined,
     max: d.max ?? undefined,
-    bands: d.bands.map((b) => ({ from: b.from ?? undefined, to: b.to ?? undefined })),
+    bands: d.bands.map((b, i) => ({
+      from: b.from ?? undefined,
+      to: b.to ?? undefined,
+      label: `check range ${i + 1}: ${b.from === null ? '−∞' : fmtNum(b.from)} – ${b.to === null ? '+∞' : fmtNum(b.to)} ${unitLabel(unit)}`
+    })),
     // the envelope and tooltip use each value's own thresholds (see verdicts)
     maxRate: d.maxRate ?? undefined,
     maxMedianDev: d.maxMedianDev ?? undefined
@@ -1373,30 +1458,40 @@ function renderTable(shown, vds) {
     : '<p class="muted small">Nothing would be rejected.</p>'
 }
 
-// press and hold: unfiltered; release: filtered again (mouse, touch and keyboard)
+// "Show unfiltered": the data without the filter, until switched off again
+$('#raw-toggle').addEventListener('change', () => {
+  state.showRaw = $('#raw-toggle').checked
+  renderChart()
+})
+
+// phones: the legend starts folded
+if (matchMedia('(max-width: 600px)').matches) $('.legend-box').open = false
+
+// theme: auto (follows the device) → light → dark, remembered in this browser
 {
-  const btn = $('#raw-hold')
-  const setRaw = (on) => {
-    if (state.showRaw === on) return
-    state.showRaw = on
-    btn.classList.toggle('active', on)
-    btn.setAttribute('aria-pressed', String(on))
-    renderChart()
+  const btn = $('#theme')
+  const ICON = { auto: '◐', light: '☀', dark: '☾' }
+  const NEXT = { auto: 'light', light: 'dark', dark: 'auto' }
+  let cur = 'auto'
+  try {
+    cur = ICON[localStorage.getItem('spikeFilter.theme')] ? localStorage.getItem('spikeFilter.theme') : 'auto'
+  } catch {}
+  const apply = () => {
+    if (cur === 'auto') delete document.documentElement.dataset.theme
+    else document.documentElement.dataset.theme = cur
+    btn.textContent = ICON[cur]
+    btn.title = `Theme: ${cur}`
+    btn.setAttribute('aria-label', `Theme: ${cur}`)
+    chart.retheme()
   }
-  btn.addEventListener('pointerdown', (ev) => {
-    btn.setPointerCapture?.(ev.pointerId)
-    setRaw(true)
+  apply()
+  btn.addEventListener('click', () => {
+    cur = NEXT[cur]
+    try {
+      localStorage.setItem('spikeFilter.theme', cur)
+    } catch {}
+    apply()
   })
-  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(t, () => setRaw(false))
-  btn.addEventListener('keydown', (ev) => {
-    if ((ev.key === ' ' || ev.key === 'Enter') && !ev.repeat) {
-      ev.preventDefault()
-      setRaw(true)
-    }
-  })
-  btn.addEventListener('keyup', (ev) => (ev.key === ' ' || ev.key === 'Enter') && setRaw(false))
-  btn.addEventListener('blur', () => setRaw(false))
-  btn.addEventListener('contextmenu', (ev) => ev.preventDefault())
 }
 
 $('#fit').addEventListener('change', () => chart.setFit($('#fit').checked))
@@ -1446,7 +1541,7 @@ function showSuggestion(s) {
   const bound = (v) => (v === null ? '' : fmtNum(v))
   let html =
     `From ${s.samples.toLocaleString()} samples${s.limited ? ' inside min/max' : ''}: min <b>${fmtNum(fromSI(s.min, u))}</b>, max <b>${fmtNum(fromSI(s.max, u))}</b> ${ul}, ` +
-    `max rate <b>${d(s.maxRate)}</b> ${ul}/s, median deviation <b>${d(s.maxMedianDev)}</b> ${ul}${s.ranges.length ? ' (the rule’s, for ranges without their own)' : ''}` +
+    `max rate <b>${d(s.maxRate)}</b> ${ul}/s, median deviation <b>${d(s.maxMedianDev)}</b> ${ul}${s.ranges.length ? ' (the rule’s: used outside the ranges and for ranges without their own)' : ''}` +
     ` <span class="muted">(99.9 %: rate ${d(s.p999Rate)}, deviation ${d(s.p999Dev)})</span>`
   if (s.ranges.length) {
     html +=

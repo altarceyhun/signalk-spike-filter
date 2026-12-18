@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { overlaps, pathMatches, resolve } from '../src/match.js'
-import { defaultRule, normalizeRule, ruleToSI, validateRule, validateRules } from '../src/rules.js'
+import { defaultRule, normalizeRule, ruleNotes, ruleSegments, ruleToSI, validateRule, validateRules } from '../src/rules.js'
 import { suggest } from '../src/suggest.js'
 import { TEMPLATES } from '../src/templates.js'
 import { defaultUnit, deltaToSI, fromSI, toSI, unitsFor } from '../src/units.js'
@@ -42,7 +42,7 @@ describe('rules', () => {
     expect(validateRule(defaultRule({ path: 'a b', min: 1 }))).toContain('Path may only contain letters, digits, _, -, * and dots.')
     expect(validateRule(defaultRule({ path: 'a', min: 5, max: 1 }))).toContain('Min must be below max.')
     expect(validateRule(defaultRule({ path: 'a' }))).toContain('Set at least one check: min, max, max rate or median deviation.')
-    expect(validateRule(defaultRule({ path: 'a', min: 0, confirmCount: 0 }))).toContain('Confirm count must be a whole number from 1 to 50.')
+    expect(validateRule(defaultRule({ path: 'a', min: 0, confirmCount: 0 }))).toContain('Confirm after must be a whole number from 2 to 50.')
   })
 
   it('finds duplicate ids', () => {
@@ -142,9 +142,19 @@ describe('metadata notes', () => {
     expect(n[0]!.text).toMatch(/can never trigger/)
   })
 
-  it('warns when part of the zone is cut off', () => {
+  it('tells which part of a cut zone can still trigger', () => {
     const r = defaultRule({ path: 'x', unit: '%', min: 10, max: 100 })
-    expect(metadataNotes(r, soc)[0]!.text).toBe('Part of the alert zone "Battery low" (0 % – 20 %) lies outside min/max: values there are rejected and won\'t raise the alarm.')
+    const n = metadataNotes(r, soc)[0]!
+    expect(n.level).toBe('info')
+    expect(n.text).toBe('The alert zone "Battery low" (0 % – 20 %) can still trigger between 10 % and 20 %. Values below min 10 % are rejected, so keep min beyond the real values you expect.')
+  })
+
+  it('does not warn about an open-ended zone that starts inside min/max', () => {
+    const temp = { units: 'K', zones: [{ lower: 368.15, state: 'alarm' }] }
+    const r = defaultRule({ path: 'propulsion.main.temperature', unit: 'C', min: 0, max: 110 })
+    const n = metadataNotes(r, temp)
+    expect(n.some((x) => x.level === 'warn')).toBe(false)
+    expect(n[0]!.text).toMatch(/can still trigger between 95 °C and 110 °C/)
   })
 
   it('tells about the confirmation delay inside a checked zone', () => {
@@ -155,7 +165,7 @@ describe('metadata notes', () => {
   })
 
   it('is quiet when the rule fits', () => {
-    const r = defaultRule({ path: 'x', unit: '%', min: 0, max: 100, confirmCount: 1, maxRate: 5 })
+    const r = defaultRule({ path: 'x', unit: '%', min: 0, max: 100 })
     expect(metadataNotes(r, soc)).toEqual([])
     expect(metadataNotes(r, undefined)).toEqual([])
   })
@@ -293,5 +303,63 @@ describe('suggestion ignores values outside the limits', () => {
     expect(deep!.samples).toBe(1200)
     expect(deep!.maxRate).toBeLessThan(10)
     expect(deep!.maxMedianDev).toBeLessThan(10)
+  })
+})
+
+describe('rule notes', () => {
+  const band = (from: number | null, to: number | null, maxRate: number | null = null, maxMedianDev: number | null = null) => ({ from, to, maxRate, maxMedianDev })
+
+  it("says when the rule's rate or deviation is never used", () => {
+    const r = defaultRule({ path: 'x', min: 0, maxRate: 1, maxMedianDev: 2, bands: [band(0, 10, 3, 4), band(10, null, 5, null)] })
+    expect(ruleNotes(r).map((n) => n.text)).toEqual(["The rule's max rate is not used: the check ranges cover all values and each has its own."])
+    // with a gap between the ranges the rule's values apply there
+    expect(ruleNotes({ ...r, bands: [band(0, 10, 3, 4), band(20, null, 5, 6)] })).toEqual([])
+  })
+
+  it('warns about overlapping ranges', () => {
+    const r = defaultRule({ path: 'x', maxRate: 1, bands: [band(0, 10), band(5, 20), band(30, null)] })
+    expect(ruleNotes(r).map((n) => n.text)).toEqual(['Check ranges 1 and 2 overlap: where they do, range 1 is used.'])
+  })
+
+  it('warns when null can never be sent', () => {
+    const r = defaultRule({ path: 'x', max: 1, nullAfterSec: 30, staleResetSec: 30 })
+    expect(ruleNotes(r)).toEqual([expect.objectContaining({ level: 'warn', field: 'nullAfterSec' })])
+    expect(ruleNotes({ ...r, onReject: 'drop' })).toEqual([])
+    expect(ruleNotes({ ...r, nullAfterSec: 10 })).toEqual([])
+  })
+
+  it('raises a confirm count of 1 to 2', () => {
+    expect(normalizeRule({ path: 'x', confirmCount: 1 }).confirmCount).toBe(2)
+    expect(normalizeRule({ path: 'x', confirmCount: 5 }).confirmCount).toBe(5)
+  })
+})
+
+describe('rule segments', () => {
+  const band = (from: number | null, to: number | null, maxRate: number | null = null, maxMedianDev: number | null = null) => ({ from, to, maxRate, maxMedianDev })
+  const short = (r: Parameters<typeof ruleSegments>[0]) =>
+    ruleSegments(r).map((s) => `${s.from}..${s.to} ${s.kind}${s.range ? s.range : ''}${s.overlaps ? `+${s.overlaps}` : ''}${s.maxRate !== undefined ? ` r${s.maxRate}` : ''}${s.maxMedianDev !== undefined ? ` d${s.maxMedianDev}` : ''}`)
+
+  it('splits the depth rule into its parts', () => {
+    const r = defaultRule({ path: 'd', min: 0, max: 200, maxRate: 10, maxMedianDev: 20, bands: [band(50, null, 10, 20), band(0, 10, 2, 3)] })
+    expect(short(r)).toEqual(['-Infinity..0 rejected', '0..10 range2 r2 d3', '10..50 all r10 d20', '50..200 range1 r10 d20', '200..Infinity rejected'])
+  })
+
+  it('leaves the gaps unchecked when the rule itself has no rate/deviation', () => {
+    const r = defaultRule({ path: 'd', min: 0, bands: [band(0, 10, 2, 3)] })
+    expect(short(r)).toEqual(['-Infinity..0 rejected', '0..10 range1 r2 d3', '10..Infinity unchecked'])
+  })
+
+  it('checks everywhere without ranges, and has open ends without min/max', () => {
+    expect(short(defaultRule({ path: 'x', maxRate: 1 }))).toEqual(['-Infinity..Infinity all r1'])
+    expect(short(defaultRule({ path: 'x', max: 5 }))).toEqual(['-Infinity..5 unchecked', '5..Infinity rejected'])
+  })
+
+  it("uses the rule's values in a range that leaves them empty, and marks overlaps", () => {
+    const r = defaultRule({ path: 'x', maxRate: 7, bands: [band(0, 10, null, 2), band(5, 20)] })
+    expect(short(r)).toEqual(['-Infinity..0 all r7', '0..5 range1 r7 d2', '5..10 range1+2 r7 d2', '10..20 range2 r7', '20..Infinity all r7'])
+  })
+
+  it('ends angles at ±180°', () => {
+    expect(short(defaultRule({ path: 'a', unit: 'deg', angle: true, maxMedianDev: 90 }))).toEqual(['-180..180 all d90'])
   })
 })
