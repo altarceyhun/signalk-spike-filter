@@ -1,6 +1,6 @@
 {
   "name": "signalk-spike-filter",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Rule-based spike filter for any Signal K path: absolute limits, max rate of change, deviation from the running median and confirmation of consecutive readings. Rules are edited in a webapp with live and history charts.",
   "type": "module",
   "main": "dist/index.js",
